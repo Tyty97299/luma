@@ -15,7 +15,8 @@ final class LevelModel: ObservableObject {
         manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
             guard let self, let motion else { return }
             let gravity = motion.gravity
-            let angle = atan2(gravity.x, -gravity.y) * 180 / .pi
+            // One formula for the guide, the capture and the engine.
+            let angle = GeometryMath.rollDegrees(gravityX: gravity.x, gravityY: gravity.y)
             let tilt = atan2(gravity.z, sqrt(gravity.x * gravity.x + gravity.y * gravity.y)) * 180 / .pi
             self.roll = angle
             self.pitch = tilt

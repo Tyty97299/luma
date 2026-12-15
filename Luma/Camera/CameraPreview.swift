@@ -72,24 +72,58 @@ struct CameraPreviewView: UIViewRepresentable {
     }
 }
 
-/// A thin "the phone is level" line, driven by Core Motion.
+/// The horizon guide: a glass bar that tilts with the phone, a reading in
+/// degrees, and a clear level state. It never touches the saved photo.
 struct LevelIndicator: View {
     var angle: Double
+    /// The caller's gate. The guide is stricter: it calls the frame level at
+    /// half a degree, which is the point where the eye stops seeing a tilt.
     var isLevel: Bool
 
+    private var level: Bool { isLevel && abs(angle) < 0.5 }
+
+    private var reading: String {
+        level ? "Level" : String(format: "%.1f°", abs(angle))
+    }
+
     var body: some View {
-        ZStack {
-            Rectangle()
-                .fill(.white.opacity(isLevel ? 0.9 : 0.45))
-                .frame(width: 120, height: 1)
-            if isLevel {
+        VStack(spacing: 6) {
+            ZStack {
+                Capsule()
+                    .fill(.ultraThinMaterial)
+                    .frame(width: 176, height: 30)
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(.white.opacity(level ? 0.55 : 0.22), lineWidth: 0.8)
+                    )
+                HStack(spacing: 24) {
+                    bar
+                    bar
+                }
+                .rotationEffect(.degrees(angle))
+                .animation(.spring(response: 0.22, dampingFraction: 0.85), value: angle)
                 Rectangle()
-                    .fill(Theme.accent)
-                    .frame(width: 120, height: 2)
+                    .fill(.white.opacity(0.9))
+                    .frame(width: 1.5, height: 12)
             }
+            Text(reading)
+                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                .foregroundStyle(level ? Theme.accent : .white.opacity(0.85))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3)
+                .background(.ultraThinMaterial, in: Capsule())
         }
-        .rotationEffect(.degrees(angle))
-        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: angle)
-        .accessibilityHidden(true)
+        .onChange(of: level) { _, nowLevel in
+            if nowLevel { Haptics.level() }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Horizon")
+        .accessibilityValue(level ? "Level" : String(format: "%.1f degrees", abs(angle)))
+    }
+
+    private var bar: some View {
+        Capsule()
+            .fill(level ? Theme.accent : .white.opacity(0.85))
+            .frame(width: 56, height: 2)
     }
 }

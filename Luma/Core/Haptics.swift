@@ -25,6 +25,12 @@ enum Haptics {
         selection.prepare()
     }
 
+    /// The horizon just came level. A soft tick, not a button press.
+    static func level() {
+        rigid.impactOccurred(intensity: 0.55)
+        rigid.prepare()
+    }
+
     static func success() {
         notify.notificationOccurred(.success)
     }
