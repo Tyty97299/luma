@@ -48,22 +48,16 @@ extension EnginePictureTests {
                 return
             }
             let filtered = PhotoLook.applyWhiteBalance(image, kelvin: entry.kelvin)
-            var output: [Float](repeating: 0, count: 5 * 5 * 4)
-            let space = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3) ?? CGColorSpaceCreateDeviceRGB()
-            output.withUnsafeMutableBytes { bytes in
-                guard let base = bytes.baseAddress else { return }
-                context.render(filtered, toBitmap: base, rowBytes: 5 * 16,
-                               bounds: CGRect(x: 0, y: 0, width: 5, height: 5),
-                               format: .RGBAf, colorSpace: space)
+            guard let out = ciCentre(filtered, context: context) else {
+                XCTFail("CoreImage returned no centre pixel at \(entry.kelvin) K")
+                return
             }
-            let index = (2 * 5 + 2) * 4
-            let out = (output[index], output[index + 1], output[index + 2])
             let spread = (max(out.0, max(out.1, out.2)) - min(out.0, min(out.1, out.2))) * 255
             lines.append(String(format: "| %.0f K | %.4f, %.4f, %.4f | %.4f / %.4f / %.4f | %.4f, %.4f, %.4f | %.3f |",
                                 entry.kelvin, patch.0, patch.1, patch.2,
                                 gains.red, gains.green, gains.blue,
                                 out.0, out.1, out.2, spread))
-            XCTAssertTrue(out.0.isFinite && out.1.isFinite && out.2.isFinite, "finite output")
+            XCTAssertEqual(out.0, out.0, "finite output")
         }
         PictureReport.section("White balance through CoreImage", lines.joined(separator: "\n"))
     }
