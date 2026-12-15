@@ -9,13 +9,12 @@ final class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
     private var rawData: Data?
     private var processedData: Data?
     private var error: Error?
-    private var metadata: [String: Any] = [:]
     private let completion: (Result<FramePayload, Error>) -> Void
 
-    struct FramePayload {
+    /// Plain data, so it can cross back to the main actor safely.
+    struct FramePayload: Sendable {
         var rawData: Data?
         var processedData: Data?
-        var metadata: [String: Any]
     }
 
     init(completion: @escaping (Result<FramePayload, Error>) -> Void) {
@@ -33,7 +32,6 @@ final class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
             } else if processedData == nil {
                 processedData = data
             }
-            metadata = photo.metadata
         }
         lock.unlock()
     }
@@ -43,7 +41,7 @@ final class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
         guard didFinish == false else { lock.unlock(); return }
         didFinish = true
         let failure = self.error ?? error
-        let payload = FramePayload(rawData: rawData, processedData: processedData, metadata: metadata)
+        let payload = FramePayload(rawData: rawData, processedData: processedData)
         lock.unlock()
 
         if let failure {

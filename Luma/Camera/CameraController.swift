@@ -43,6 +43,11 @@ private struct ExposureSpec {
 }
 
 /// Owns the capture session, the lens choice and every manual control.
+///
+/// The controller is main-actor isolated: every published value, the poll
+/// timer and the focus flags are UI state. The serial `sessionQueue` owns the
+/// session and only receives values it needs, never the controller itself.
+@MainActor
 final class CameraController: ObservableObject {
     let session = AVCaptureSession()
     let ringBuffer = PreviewRingBuffer()
@@ -119,18 +124,27 @@ final class CameraController: ObservableObject {
     }
 
     init() {
+        // The analyzer calls these from its own queues. The two preview
+        // callbacks are documented to arrive on the main thread, so they run
+        // straight on the main actor. The frame callback must stay on the
+        // metadata queue, so it touches only the lock-protected sampler and
+        // ring buffer, never the controller.
+        let sampler = motionSampler
+        let buffer = ringBuffer
         analyzer.onHistogram = { [weak self] bins, mean in
-            guard let self else { return }
-            self.histogram = bins
-            self.histogramMean = mean
+            MainActor.assumeIsolated {
+                self?.histogram = bins
+                self?.histogramMean = mean
+            }
         }
-        analyzer.onFrame = { [weak self] buffer, timestamp in
-            guard let self else { return }
-            let motion = self.motionSampler.sample(at: timestamp)
-            self.ringBuffer.push(buffer, timestamp: timestamp, motion: motion)
+        analyzer.onFrame = { pixelBuffer, timestamp in
+            let motion = sampler.sample(at: timestamp)
+            buffer.push(pixelBuffer, timestamp: timestamp, motion: motion)
         }
         analyzer.onOverlay = { [weak self] image in
-            self?.overlayImage = image
+            MainActor.assumeIsolated {
+                self?.overlayImage = image
+            }
         }
         videoOutput.setSampleBufferDelegate(analyzer, queue: metadataQueue)
         videoOutput.alwaysDiscardsLateVideoFrames = true
@@ -146,7 +160,7 @@ final class CameraController: ObservableObject {
     /// Build the session once, then start it away from the main thread.
     func start() async {
         motionSampler.start()
-        await MainActor.run { self.budget = DeviceBudget.measure() }
+        budget = DeviceBudget.measure()
         guard configured == false else {
             resume()
             return
@@ -155,9 +169,9 @@ final class CameraController: ObservableObject {
             try await buildSession()
             configured = true
             await runSession(true)
-            await MainActor.run { startPolling() }
+            startPolling()
         } catch {
-            await MainActor.run { self.lastError = error.localizedDescription }
+            lastError = error.localizedDescription
         }
     }
 
@@ -168,7 +182,7 @@ final class CameraController: ObservableObject {
         sessionQueue.async { [session] in
             if session.isRunning { session.stopRunning() }
         }
-        DispatchQueue.main.async { self.isRunning = false }
+        isRunning = false
     }
 
     func resume() {
@@ -176,10 +190,8 @@ final class CameraController: ObservableObject {
         sessionQueue.async { [session] in
             if session.isRunning == false { session.startRunning() }
         }
-        DispatchQueue.main.async {
-            self.isRunning = true
-            self.startPolling()
-        }
+        isRunning = true
+        startPolling()
     }
 
     private func runSession(_ running: Bool) async {
@@ -191,7 +203,7 @@ final class CameraController: ObservableObject {
                 continuation.resume()
             }
         }
-        await MainActor.run { self.isRunning = running }
+        isRunning = running
     }
 
     private func buildSession() async throws {
@@ -207,7 +219,7 @@ final class CameraController: ObservableObject {
         }
 
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            sessionQueue.async { [session, photoOutput, videoOutput, weak self] in
+            sessionQueue.async { [session, photoOutput, videoOutput] in
                 session.beginConfiguration()
                 session.sessionPreset = .inputPriority
                 if session.canAddInput(input) { session.addInput(input) }
@@ -231,7 +243,6 @@ final class CameraController: ObservableObject {
                     }
                 }
                 session.commitConfiguration()
-                _ = self
                 continuation.resume()
             }
         }
@@ -239,24 +250,22 @@ final class CameraController: ObservableObject {
         let largest = Self.largestDimensions(for: chosen.device)
         let caps = DeviceCapabilities.measure(device: chosen.device, photoOutput: photoOutput)
 
-        await MainActor.run {
-            self.device = chosen.device
-            self.currentInput = input
-            self.lenses = all
-            self.selectedLensID = chosen.id
-            self.maxDimensions = largest ?? CMVideoDimensions(width: 0, height: 0)
-            self.rawAvailable = self.photoOutput.availableRawPhotoPixelFormatTypes.isEmpty == false
-            var measured = caps
-            measured.lenses = all.map { "\($0.chipTitle) \($0.name)" }
-            self.capabilities = measured
-            self.manualISO = chosen.device.activeFormat.minISO
-            self.manualShutter = max(chosen.device.activeFormat.minExposureDuration.seconds, 1.0 / 250.0)
-        }
+        device = chosen.device
+        currentInput = input
+        lenses = all
+        selectedLensID = chosen.id
+        maxDimensions = largest ?? CMVideoDimensions(width: 0, height: 0)
+        rawAvailable = photoOutput.availableRawPhotoPixelFormatTypes.isEmpty == false
+        var measured = caps
+        measured.lenses = all.map { "\($0.chipTitle) \($0.name)" }
+        capabilities = measured
+        manualISO = chosen.device.activeFormat.minISO
+        manualShutter = max(chosen.device.activeFormat.minExposureDuration.seconds, 1.0 / 250.0)
     }
 
     // MARK: - Lenses
 
-    private static func discoverLenses(wide: AVCaptureDevice) -> [LensOption] {
+    nonisolated private static func discoverLenses(wide: AVCaptureDevice) -> [LensOption] {
         var types: [AVCaptureDevice.DeviceType] = [.builtInWideAngleCamera, .builtInUltraWideCamera, .builtInTelephotoCamera]
         if #available(iOS 15.4, *) {
             types.append(.builtInTripleCamera)
@@ -283,18 +292,20 @@ final class CameraController: ObservableObject {
     func selectLens(_ lens: LensOption) async {
         guard lens.id != selectedLensID, isCapturing == false else { return }
         guard let input = try? AVCaptureDeviceInput(device: lens.device) else { return }
+        let previous = currentInput
+        let target = lens.device
 
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            sessionQueue.async { [session, photoOutput, weak self] in
+            sessionQueue.async { [session, photoOutput] in
                 session.beginConfiguration()
-                if let current = self?.currentInput {
-                    session.removeInput(current)
+                if let previous {
+                    session.removeInput(previous)
                 }
                 if session.canAddInput(input) {
                     session.addInput(input)
                 }
-                Self.applyBestFormat(to: lens.device)
-                if let largest = Self.largestDimensions(for: lens.device) {
+                Self.applyBestFormat(to: target)
+                if let largest = Self.largestDimensions(for: target) {
                     photoOutput.maxPhotoDimensions = largest
                 }
                 if let connection = photoOutput.connection(with: .video) {
@@ -305,27 +316,25 @@ final class CameraController: ObservableObject {
             }
         }
 
-        await MainActor.run {
-            self.device = lens.device
-            self.currentInput = input
-            self.selectedLensID = lens.id
-            self.maxDimensions = Self.largestDimensions(for: lens.device) ?? CMVideoDimensions(width: 0, height: 0)
-            self.rawAvailable = self.photoOutput.availableRawPhotoPixelFormatTypes.isEmpty == false
-            self.manualISO = lens.device.activeFormat.minISO
-            self.manualShutter = max(lens.device.activeFormat.minExposureDuration.seconds, 1.0 / 250.0)
-            self.focusLocked = false
-            self.exposureLocked = false
-            self.useManualExposure = false
-            self.manualKelvin = 5200
-            self.useManualWhiteBalance = false
-            var caps = DeviceCapabilities.measure(device: lens.device, photoOutput: self.photoOutput)
-            caps.lenses = self.lenses.map { "\($0.chipTitle) \($0.name)" }
-            self.capabilities = caps
-        }
+        device = target
+        currentInput = input
+        selectedLensID = lens.id
+        maxDimensions = Self.largestDimensions(for: target) ?? CMVideoDimensions(width: 0, height: 0)
+        rawAvailable = photoOutput.availableRawPhotoPixelFormatTypes.isEmpty == false
+        manualISO = target.activeFormat.minISO
+        manualShutter = max(target.activeFormat.minExposureDuration.seconds, 1.0 / 250.0)
+        focusLocked = false
+        exposureLocked = false
+        useManualExposure = false
+        manualKelvin = 5200
+        useManualWhiteBalance = false
+        var caps = DeviceCapabilities.measure(device: target, photoOutput: photoOutput)
+        caps.lenses = lenses.map { "\($0.chipTitle) \($0.name)" }
+        capabilities = caps
     }
 
     /// Pick the format with the largest still frame for this lens.
-    private static func applyBestFormat(to device: AVCaptureDevice) {
+    nonisolated private static func applyBestFormat(to device: AVCaptureDevice) {
         var best: (AVCaptureDevice.Format, CMVideoDimensions)?
         var bestArea = 0
         for format in device.formats {
@@ -348,7 +357,7 @@ final class CameraController: ObservableObject {
         }
     }
 
-    private static func largestDimensions(for device: AVCaptureDevice) -> CMVideoDimensions? {
+    nonisolated private static func largestDimensions(for device: AVCaptureDevice) -> CMVideoDimensions? {
         device.activeFormat.supportedMaxPhotoDimensions
             .max(by: { Int($0.width) * Int($0.height) < Int($1.width) * Int($1.height) })
     }
@@ -399,11 +408,12 @@ final class CameraController: ObservableObject {
         }
 
         guard lock else {
-            DispatchQueue.main.async { self.focusLocked = false }
+            focusLocked = false
             return
         }
         // Lock after the lens has moved, so the tap holds that distance.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 550_000_000)
             guard let self, let device = self.device else { return }
             do {
                 try device.lockForConfiguration()
@@ -411,9 +421,9 @@ final class CameraController: ObservableObject {
                     device.setFocusModeLocked(lensPosition: device.lensPosition, completionHandler: nil)
                 }
                 device.unlockForConfiguration()
-                DispatchQueue.main.async { self.focusLocked = true }
+                self.focusLocked = true
             } catch {
-                DispatchQueue.main.async { self.lastError = error.localizedDescription }
+                self.lastError = error.localizedDescription
             }
         }
     }
@@ -443,7 +453,7 @@ final class CameraController: ObservableObject {
             try device.lockForConfiguration()
             device.setFocusModeLocked(lensPosition: max(0, min(position, 1)), completionHandler: nil)
             device.unlockForConfiguration()
-            DispatchQueue.main.async { self.focusLocked = true }
+            focusLocked = true
         } catch {
             lastError = error.localizedDescription
         }
@@ -500,7 +510,7 @@ final class CameraController: ObservableObject {
             try device.lockForConfiguration()
             device.setExposureTargetBias(value, completionHandler: nil)
             device.unlockForConfiguration()
-            DispatchQueue.main.async { self.liveEVBias = value }
+            liveEVBias = value
         } catch {
             lastError = error.localizedDescription
         }
@@ -528,13 +538,13 @@ final class CameraController: ObservableObject {
                 device.whiteBalanceMode = .continuousAutoWhiteBalance
             }
             device.unlockForConfiguration()
-            DispatchQueue.main.async { self.useManualWhiteBalance = false }
+            useManualWhiteBalance = false
         } catch {
             lastError = error.localizedDescription
         }
     }
 
-    static func whiteBalanceGains(kelvin: Double, maxGain: Float) -> AVCaptureDevice.WhiteBalanceGains {
+    nonisolated static func whiteBalanceGains(kelvin: Double, maxGain: Float) -> AVCaptureDevice.WhiteBalanceGains {
         // One formula for the camera, the engine and the tests.
         let gains = ColorScience.whiteBalanceGains(kelvin: kelvin, maxGain: Double(maxGain))
         return AVCaptureDevice.WhiteBalanceGains(redGain: Float(gains.red),
@@ -551,21 +561,19 @@ final class CameraController: ObservableObject {
         guard let device, session.isRunning else { throw CaptureError.notReady }
         guard isCapturing == false else { throw CaptureError.notReady }
 
-        let budget = await MainActor.run { () -> DeviceBudget in
-            let value = DeviceBudget.measure()
-            self.budget = value
-            return value
-        }
-        await MainActor.run { self.isCapturing = true; self.lastError = nil }
+        let currentBudget = DeviceBudget.measure()
+        budget = currentBudget
+        isCapturing = true
+        lastError = nil
         defer {
             restoreAutoExposure()
             unlockForConfigurationQuietly()
-            DispatchQueue.main.async { self.isCapturing = false }
+            isCapturing = false
         }
 
         let format = device.activeFormat
         let base = min(max(device.exposureDuration.seconds, 1.0 / 500.0), 1.0 / 40.0)
-        let count = budget.frameCount(for: mode)
+        let count = currentBudget.frameCount(for: mode)
         let allSteps = mode.steps(baseSeconds: base,
                                   iso: device.iso,
                                   minSeconds: format.minExposureDuration.seconds,
@@ -589,7 +597,7 @@ final class CameraController: ObservableObject {
         var firstFrameTime: TimeInterval?
 
         for (index, step) in steps.enumerated() {
-            await MainActor.run { onStage("Frame \(index + 1) of \(steps.count)") }
+            onStage("Frame \(index + 1) of \(steps.count)")
             if step.automatic == false {
                 Self.applyExposure(ExposureSpec(seconds: step.seconds,
                                                 iso: step.iso,
@@ -649,14 +657,14 @@ final class CameraController: ObservableObject {
 
         if let firstFrameTime {
             let lag = Int((firstFrameTime - pressTime) * 1000)
-            await MainActor.run { self.shutterLagMilliseconds = lag }
+            shutterLagMilliseconds = lag
         }
         if let prePress {
             let age = max(0, Int((pressTime - prePress.timestamp) * 1000))
-            await MainActor.run { self.prePressAgeMilliseconds = age }
+            prePressAgeMilliseconds = age
         }
         if let latest = motionSampler.latest() {
-            await MainActor.run { self.latestMotion = latest }
+            latestMotion = latest
         }
 
         let note: String?
@@ -701,7 +709,7 @@ final class CameraController: ObservableObject {
         var best: CaptureBundle?
         var bestScore = -1.0
         for index in 0..<3 {
-            await MainActor.run { onStage("Best shot \(index + 1) of 3") }
+            onStage("Best shot \(index + 1) of 3")
             let bundle = try await capture(mode: .photo, useRaw: useRaw) { _ in }
             guard let frame = bundle.frames.first else { continue }
             let score = Sharpness.score(url: frame.url)
@@ -725,11 +733,11 @@ final class CameraController: ObservableObject {
     func captureCalibrationDark(iso: Float, count: Int) async throws -> [URL] {
         guard let device, session.isRunning else { throw CaptureError.notReady }
         guard isCapturing == false else { throw CaptureError.notReady }
-        await MainActor.run { self.isCapturing = true }
+        isCapturing = true
         defer {
             restoreAutoExposure()
             unlockForConfigurationQuietly()
-            DispatchQueue.main.async { self.isCapturing = false }
+            isCapturing = false
         }
 
         let seconds = max(device.activeFormat.minExposureDuration.seconds, 1.0 / 30.0)
@@ -752,11 +760,11 @@ final class CameraController: ObservableObject {
     func captureCalibrationFlat() async throws -> URL {
         guard let device, session.isRunning else { throw CaptureError.notReady }
         guard isCapturing == false else { throw CaptureError.notReady }
-        await MainActor.run { self.isCapturing = true }
+        isCapturing = true
         defer {
             restoreAutoExposure()
             unlockForConfigurationQuietly()
-            DispatchQueue.main.async { self.isCapturing = false }
+            isCapturing = false
         }
 
         restoreAutoExposure()
@@ -777,10 +785,10 @@ final class CameraController: ObservableObject {
         let identifier = settings.uniqueID
         return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<PhotoCaptureDelegate.FramePayload, Error>) in
             let delegate = PhotoCaptureDelegate { [weak self] result in
-                if let self {
-                    self.activeDelegates[identifier] = nil
+                Task { @MainActor in
+                    self?.activeDelegates[identifier] = nil
+                    continuation.resume(with: result)
                 }
-                continuation.resume(with: result)
             }
             activeDelegates[identifier] = delegate
             photoOutput.capturePhoto(with: settings, delegate: delegate)
@@ -839,10 +847,8 @@ final class CameraController: ObservableObject {
                 device.exposureMode = .continuousAutoExposure
             }
             device.unlockForConfiguration()
-            DispatchQueue.main.async {
-                self.focusLocked = false
-                self.exposureLocked = false
-            }
+            focusLocked = false
+            exposureLocked = false
         } catch {
             return
         }
@@ -850,7 +856,7 @@ final class CameraController: ObservableObject {
 
     // MARK: - Bracket maths
 
-    private static func applyExposure(_ spec: ExposureSpec, to device: AVCaptureDevice) {
+    nonisolated private static func applyExposure(_ spec: ExposureSpec, to device: AVCaptureDevice) {
         do {
             try device.lockForConfiguration()
             let seconds = max(device.activeFormat.minExposureDuration.seconds,
@@ -872,10 +878,13 @@ final class CameraController: ObservableObject {
     private func startPolling() {
         pollTimer?.invalidate()
         pollTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
-            guard let self, let device = self.device else { return }
-            self.liveISO = device.iso
-            self.liveShutter = device.exposureDuration.seconds
-            self.latestMotion = self.motionSampler.latest()
+            // Scheduled on the main run loop, so this always fires on main.
+            MainActor.assumeIsolated {
+                guard let self, let device = self.device else { return }
+                self.liveISO = device.iso
+                self.liveShutter = device.exposureDuration.seconds
+                self.latestMotion = self.motionSampler.latest()
+            }
         }
         pollTimer?.tolerance = 0.2
     }
