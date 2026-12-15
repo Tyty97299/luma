@@ -187,7 +187,7 @@ struct ShotDetailView: View {
                         DragGesture(minimumDistance: 4)
                             .onChanged { value in
                                 guard scale > 1 else { return }
-                                let limit = 180 * (scale - 1)
+                                let limit = 80 * (scale - 1)
                                 offset = CGSize(width: min(max(baseOffset.width + value.translation.width, -limit), limit),
                                                 height: min(max(baseOffset.height + value.translation.height, -limit), limit))
                             }
