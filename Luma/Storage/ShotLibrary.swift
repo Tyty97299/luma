@@ -70,7 +70,8 @@ final class ShotLibrary: ObservableObject {
               look: Look,
               denoise: Double,
               format: OutputFormat,
-              keepRaw: Bool) async throws -> Shot {
+              keepRaw: Bool,
+              mode: CaptureMode = .photo) async throws -> Shot {
         let identifier = UUID()
         let reference = bundle.frames[min(max(bundle.referenceIndex, 0), bundle.frames.count - 1)]
 
@@ -114,10 +115,12 @@ final class ShotLibrary: ObservableObject {
                         merged: developed.merged,
                         mergeNote: developed.mergeNote,
                         developMilliseconds: developed.milliseconds,
-                        engineSource: developed.sourceNote)
+                        engineSource: developed.sourceNote,
+                        mode: mode == .photo ? nil : mode.rawValue)
 
         if let localIdentifier = try? await addToPhotoLibrary(file: savedFileURL,
-                                                              alternateRaw: isRawOnly ? nil : (format == .rawPlusHeif ? rawURL : nil)) {
+                                                              alternateRaw: isRawOnly ? nil : (format == .rawPlusHeif ? rawURL : nil),
+                                                              isRawOnly: isRawOnly) {
             shot.assetIdentifier = localIdentifier
             lastMessage = "Saved to Photos."
         } else {
@@ -130,12 +133,12 @@ final class ShotLibrary: ObservableObject {
         return shot
     }
 
-    private func addToPhotoLibrary(file: URL, alternateRaw: URL?) async throws -> String? {
+    private func addToPhotoLibrary(file: URL, alternateRaw: URL?, isRawOnly: Bool) async throws -> String? {
         var placeholder: String?
         try await PHPhotoLibrary.shared().performChanges {
             let request = PHAssetCreationRequest.forAsset()
             request.addResource(with: .photo, fileURL: file, options: nil)
-            if let alternateRaw {
+            if let alternateRaw, isRawOnly == false {
                 let options = PHAssetResourceCreationOptions()
                 options.shouldMoveFile = false
                 request.addResource(with: .alternatePhoto, fileURL: alternateRaw, options: options)

@@ -6,13 +6,17 @@ struct LumaApp: App {
     @StateObject private var permissions = PermissionStore()
     @StateObject private var camera = CameraController()
     @StateObject private var library = ShotLibrary()
+    @StateObject private var calibration = CalibrationStore()
+    @StateObject private var tuning = LensTuningStore()
 
     var body: some Scene {
         WindowGroup {
             RootView(settings: settings,
                      permissions: permissions,
                      camera: camera,
-                     library: library)
+                     library: library,
+                     calibration: calibration,
+                     tuning: tuning)
                 .tint(Theme.accent)
                 .preferredColorScheme(.dark)
         }
@@ -24,6 +28,8 @@ struct RootView: View {
     @ObservedObject var permissions: PermissionStore
     @ObservedObject var camera: CameraController
     @ObservedObject var library: ShotLibrary
+    @ObservedObject var calibration: CalibrationStore
+    @ObservedObject var tuning: LensTuningStore
 
     @State private var showPermissionCard = false
 
@@ -32,7 +38,9 @@ struct RootView: View {
             CameraView(settings: settings,
                        permissions: permissions,
                        camera: camera,
-                       library: library)
+                       library: library,
+                       calibration: calibration,
+                       tuning: tuning)
             if showPermissionCard {
                 PermissionsCard(permissions: permissions) {
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
