@@ -33,7 +33,7 @@ final class LumaUITests: XCTestCase {
                 assertControl(allow, "Card: Photos Allow button")
                 XCTAssertEqual(allow.label, "Allow", "Photos row should offer Allow when not asked")
                 allow.tap()
-                XCTAssertTrue(tapSystemAlertButton(["Allow Full Access", "Allow All Photos", "Allow Access to All Photos", "Allow", "OK"], timeout: 10),
+                XCTAssertTrue(tapSystemAlertButton(.allow, timeout: 10),
                               "Photos permission alert did not appear")
                 let allowed = NSPredicate(format: "label IN {'Allowed', 'Limited'}")
                 expectation(for: allowed, evaluatedWith: photosStatus)
@@ -148,7 +148,7 @@ final class LumaUITests: XCTestCase {
 
         if !app.staticTexts["permissions-title"].waitForExistence(timeout: 2) {
             // RootView is waiting on the system camera prompt: deny it.
-            XCTAssertTrue(tapSystemAlertButton(["Don't Allow", "Don’t Allow", "Not Now", "OK"], timeout: 10),
+            XCTAssertTrue(tapSystemAlertButton(.deny, timeout: 10),
                           "Camera permission alert did not appear, so camera could not be denied")
         }
         let title = app.staticTexts["permissions-title"]
@@ -186,7 +186,7 @@ final class LumaUITests: XCTestCase {
 
         if !app.staticTexts["permissions-title"].waitForExistence(timeout: 3) {
             // If the camera prompt is up, allow it so the card can appear.
-            _ = tapSystemAlertButton(["Allow"], timeout: 6)
+            _ = tapSystemAlertButton(.allow, timeout: 6)
         }
         let title = app.staticTexts["permissions-title"]
         XCTAssertTrue(title.waitForExistence(timeout: 10), "Photos permission card did not appear on launch")
@@ -203,7 +203,7 @@ final class LumaUITests: XCTestCase {
             assertControl(allow, "Card: Photos Allow button")
             XCTAssertEqual(allow.label, "Allow", "Photos row should offer Allow when not asked")
             allow.tap()
-            XCTAssertTrue(tapSystemAlertButton(["Don't Allow", "Don’t Allow"], timeout: 10),
+            XCTAssertTrue(tapSystemAlertButton(.deny, timeout: 10),
                           "Photos permission alert did not appear, so photos could not be denied")
             let denied = NSPredicate(format: "label == 'Denied'")
             expectation(for: denied, evaluatedWith: photosStatus)
@@ -284,17 +284,45 @@ final class LumaUITests: XCTestCase {
         }
     }
 
-    /// Tap a button on a system permission alert (SpringBoard or in-app).
+    private enum SystemAlertChoice {
+        case allow
+        case deny
+    }
+
+    /// Tap Allow or Don't Allow on a system permission alert, waiting for it to appear.
+    /// Only alert buttons are eligible; buttons on the permission card behind the alert
+    /// are excluded so the test can never tap the card again by mistake.
     @MainActor
-    private func tapSystemAlertButton(_ labels: [String], timeout: TimeInterval) -> Bool {
+    private func tapSystemAlertButton(_ choice: SystemAlertChoice, timeout: TimeInterval) -> Bool {
+        let predicate: NSPredicate
+        switch choice {
+        case .allow:
+            predicate = NSPredicate(format: "label CONTAINS[c] %@ AND NOT (label CONTAINS[c] %@ OR label CONTAINS[c] %@)",
+                                    "Allow", "Don’t", "Don't")
+        case .deny:
+            predicate = NSPredicate(format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@",
+                                    "Don't Allow", "Don’t Allow")
+        }
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let appAlertButtons = NSCompoundPredicate(andPredicateWithSubpredicates: [
+            predicate,
+            NSPredicate(format: "identifier != %@ AND identifier != %@",
+                        "permission-photos-action", "permission-camera-action")
+        ])
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            for label in labels {
-                let candidates = [springboard.buttons[label], app.buttons[label]]
-                for button in candidates where button.exists && button.isHittable {
-                    button.tap()
-                    return true
+            let queries = [
+                springboard.buttons.matching(predicate),
+                app.buttons.matching(appAlertButtons)
+            ]
+            for query in queries {
+                let count = min(query.count, 6)
+                for index in 0..<count {
+                    let button = query.element(boundBy: index)
+                    if button.exists && button.isHittable {
+                        button.tap()
+                        return true
+                    }
                 }
             }
             Thread.sleep(forTimeInterval: 0.25)
