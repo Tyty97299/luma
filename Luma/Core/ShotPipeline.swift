@@ -37,7 +37,8 @@ enum ShotPipeline {
                                          calibration: calibration.snapshot(lensID: lensID, iso: reference.iso),
                                          skinProtect: true,
                                          budget: camera.budget,
-                                         measure: measure)
+                                         measure: measure,
+                                         straightenHorizon: settings.straightenHorizon)
 
         let developed = try await Task.detached(priority: .userInitiated) {
             try LumaEngine.shared.develop(request) { value, text in

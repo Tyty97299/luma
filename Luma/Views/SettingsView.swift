@@ -178,9 +178,16 @@ struct SettingsView: View {
 
     private var capturePanel: some View {
         Panel("Camera screen") {
-            VStack(spacing: Theme.Space.small) {
+            VStack(alignment: .leading, spacing: Theme.Space.small) {
                 Toggle("Grid", isOn: $settings.grid).font(.subheadline).tint(Theme.accent)
                 Toggle("Level", isOn: $settings.level).font(.subheadline).tint(Theme.accent)
+                Toggle("Straighten automatically", isOn: $settings.straightenHorizon)
+                    .font(.subheadline)
+                    .tint(Theme.accent)
+                Text("Uses the gyro roll at the press. Corrects 0.2° to 8°, then crops to the largest upright frame: 1° costs 2.3% of the picture. Past 8° Luma only shows the reading. On by default.")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
                 Toggle("Live histogram", isOn: $settings.showHistogram).font(.subheadline).tint(Theme.accent)
                 HStack {
                     Text("Timer")

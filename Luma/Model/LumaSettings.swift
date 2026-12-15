@@ -118,6 +118,8 @@ final class LumaSettings: ObservableObject {
     @Published var keepRawForReDevelop: Bool { didSet { save() } }
     /// Timings, peak memory and thermal state per shot. Off by default.
     @Published var measureEngine: Bool { didSet { save() } }
+    /// Turn the photo back to level from the gyro roll. On by default.
+    @Published var straightenHorizon: Bool { didSet { save() } }
 
     private static let key = "luma.settings.v1"
 
@@ -138,6 +140,7 @@ final class LumaSettings: ObservableObject {
         var showHistogram: Bool
         var keepRawForReDevelop: Bool
         var measureEngine: Bool?
+        var straightenHorizon: Bool?
     }
 
     init() {
@@ -157,6 +160,7 @@ final class LumaSettings: ObservableObject {
         showHistogram = true
         keepRawForReDevelop = true
         measureEngine = false
+        straightenHorizon = true
 
         guard let data = UserDefaults.standard.data(forKey: LumaSettings.key),
               let stored = try? JSONDecoder().decode(Stored.self, from: data) else { return }
@@ -176,6 +180,7 @@ final class LumaSettings: ObservableObject {
         showHistogram = stored.showHistogram
         keepRawForReDevelop = stored.keepRawForReDevelop
         measureEngine = stored.measureEngine ?? false
+        straightenHorizon = stored.straightenHorizon ?? true
     }
 
     /// The denoise strength handed to the engine, after the auto rule.
@@ -203,7 +208,8 @@ final class LumaSettings: ObservableObject {
                             timerSeconds: timerSeconds,
                             showHistogram: showHistogram,
                             keepRawForReDevelop: keepRawForReDevelop,
-                            measureEngine: measureEngine)
+                            measureEngine: measureEngine,
+                            straightenHorizon: straightenHorizon)
         guard let data = try? JSONEncoder().encode(stored) else { return }
         UserDefaults.standard.set(data, forKey: LumaSettings.key)
     }
