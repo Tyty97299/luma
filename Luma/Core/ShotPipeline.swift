@@ -22,7 +22,7 @@ enum ShotPipeline {
         let zoom = camera.currentLensZoom
         let denoise = settings.effectiveDenoise(iso: reference.iso)
         let measure = settings.measureEngine
-        let request = LumaEngine.Request(bundle: bundle,
+        let request = LumaEngine.Request(bundle: engineBundle(from: bundle),
                                          look: settings.look,
                                          denoise: denoise,
                                          detail: settings.detail,
@@ -66,5 +66,21 @@ enum ShotPipeline {
                                       keepRaw: settings.keepRawForReDevelop,
                                       metrics: developed.metrics,
                                       mode: bundle.mode)
+    }
+
+    /// The capture connection already turns processed HEIC frames upright, so
+    /// the engine must not apply the device orientation a second time. Keep
+    /// only the straightening rotation: tell the engine the frame is already
+    /// in the zero-rotation (landscapeRight) base frame and shift the recorded
+    /// roll by the same offset so the residual horizon tilt is unchanged.
+    /// RAW frames stay sensor-native and pass through unchanged.
+    static func engineBundle(from bundle: CaptureBundle) -> CaptureBundle {
+        let index = min(max(bundle.referenceIndex, 0), bundle.frames.count - 1)
+        guard bundle.frames.isEmpty == false, bundle.frames[index].isRaw == false else { return bundle }
+        let residual = bundle.orientation.residualRollDegrees(rawRollDegrees: bundle.rollDegrees)
+        var prepared = bundle
+        prepared.orientation = .landscapeRight
+        prepared.rollDegrees = residual + CaptureOrientation.landscapeRight.frameRollOffsetDegrees
+        return prepared
     }
 }
