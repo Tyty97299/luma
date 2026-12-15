@@ -118,9 +118,21 @@ struct CalibrationView: View {
         Panel("Stored on this iPhone") {
             VStack(alignment: .leading, spacing: Theme.Space.small) {
                 if calibration.darks.isEmpty, calibration.flats.isEmpty {
-                    Text("Nothing yet.")
-                        .font(.caption)
-                        .foregroundStyle(Theme.textTertiary)
+                    VStack(alignment: .leading, spacing: Theme.Space.tight) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "circle.lefthalf.filled")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Theme.accent)
+                            Text("No calibration files yet")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Theme.textPrimary)
+                                .accessibilityIdentifier("calibration-empty-title")
+                        }
+                        Text("Capture dark frames and a flat field above. They remove sensor bias and lens vignetting from your photos.")
+                            .font(.caption)
+                            .foregroundStyle(Theme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 ForEach(calibration.darks) { dark in
                     InfoRow(title: "Dark · ISO \(Int(dark.iso))",

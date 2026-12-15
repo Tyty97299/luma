@@ -58,10 +58,24 @@ struct GalleryView: View {
             Text("No photos yet")
                 .font(Theme.TypeScale.headline)
                 .foregroundStyle(Theme.textPrimary)
-            Text("Photos you take with Luma appear here, with the RAW frames kept for the last few so you can change the look later.")
+            Text("Photos you take with Luma appear here, ready to share or develop again.")
                 .font(.subheadline)
                 .foregroundStyle(Theme.textSecondary)
                 .multilineTextAlignment(.center)
+            Button {
+                Haptics.tap()
+                dismiss()
+            } label: {
+                Label("Take a photo", systemImage: "camera.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, Theme.Space.medium)
+                    .padding(.vertical, 12)
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Theme.accent)
+            .accessibilityIdentifier("gallery-empty-action")
+            .padding(.top, Theme.Space.tight)
         }
         .padding(Theme.Space.large)
         .frame(maxWidth: .infinity)
@@ -357,7 +371,7 @@ struct ShotDetailView: View {
                                        denoise: newDenoise,
                                        format: .heif,
                                        keepRaw: false)
-            message = "Saved a new version with the \(newLook.title) look."
+            message = "Saved a new version for the \(newLook.title) look."
             Haptics.success()
         } catch {
             message = error.localizedDescription
