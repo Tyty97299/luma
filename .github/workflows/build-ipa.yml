@@ -73,30 +73,25 @@ jobs:
         run: |
           if [ -f picture-report.md ]; then
             python3 - <<'PY'
-          import re
           text = open('picture-report.md', encoding='utf-8').read()
-          # One annotation message is capped at about 4 KB, so every section
-          # gets its own notice; a longer section is split at line breaks.
-          def notice(title, lines):
-              body = '\n'.join(lines)
+          # One annotation message is capped at about 4 KB and a step posts at
+          # most ten notices, so the whole report is packed, in order, into
+          # notices of at most 3000 characters.
+          lines = text.strip().split('\n')
+          chunks, chunk, size = [], [], 0
+          for line in lines:
+              if size + len(line) + 1 > 3000 and chunk:
+                  chunks.append(chunk)
+                  chunk, size = [], 0
+              chunk.append(line)
+              size += len(line) + 1
+          if chunk:
+              chunks.append(chunk)
+          for index, part in enumerate(chunks):
+              title = 'Picture check' if index == 0 else 'Picture check (continued %d)' % (index + 1)
+              body = '\n'.join(part)
               encoded = body.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
               print('::notice title=' + title + '::' + encoded)
-          for section in re.split(r'(?m)^(?=## )', text):
-              section = section.strip()
-              if not section:
-                  continue
-              lines = section.split('\n')
-              heading = lines[0][3:].strip() if lines[0].startswith('## ') else 'header'
-              title = 'Picture check ' + heading
-              chunk, size = [], 0
-              for line in lines:
-                  if size + len(line) + 1 > 3500 and chunk:
-                      notice(title, chunk)
-                      chunk, size = [], 0
-                  chunk.append(line)
-                  size += len(line) + 1
-              if chunk:
-                  notice(title, chunk)
           PY
           fi
 
