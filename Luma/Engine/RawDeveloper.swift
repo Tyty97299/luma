@@ -66,22 +66,7 @@ enum RawDeveloper {
 
     /// White balance gains for a target light temperature, normalised on green.
     static func whiteBalanceGains(kelvin: Double) -> (red: CGFloat, green: CGFloat, blue: CGFloat) {
-        let temperature = max(1500, min(kelvin, 12000)) / 100
-        let red: Double
-        let green: Double
-        let blue: Double
-        if temperature <= 66 {
-            red = 255
-            green = 99.4708025861 * log(temperature) - 161.1195681661
-            blue = temperature <= 19 ? 0 : 138.5177312231 * log(temperature - 10) - 305.0447927307
-        } else {
-            red = 329.698727446 * pow(temperature - 60, -0.1332047592)
-            green = 288.1221695283 * pow(temperature - 60, -0.0755148492)
-            blue = 255
-        }
-        let safeRed = max(red, 1)
-        let safeGreen = max(green, 1)
-        let safeBlue = max(blue, 1)
-        return (CGFloat(safeGreen / safeRed), 1, CGFloat(safeGreen / safeBlue))
+        let gains = ColorScience.whiteBalanceGains(kelvin: kelvin)
+        return (CGFloat(gains.red), 1, CGFloat(gains.blue))
     }
 }
