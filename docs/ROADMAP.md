@@ -37,6 +37,11 @@ manual run with `publish = true`.
 - [x] Best-shot picker from a short burst.
 - [x] Intervalometer and timelapse.
 - [x] A/B tuning log in Compare.
+- [x] Colour matrix from the DNG on the own demosaic path.
+- [x] Ring buffer age at the press, and gyro rejection wired into capture.
+- [x] Night Portrait face mask (detection and tone only).
+- [x] Stated duration follows the real, thermally reduced frame count.
+- [x] Tile peak corrected for the two extra textures of a 6-7 frame mean.
 
 ## Next
 

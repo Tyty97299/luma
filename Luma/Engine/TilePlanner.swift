@@ -28,7 +28,8 @@ struct TilePlanner {
     ///   - ceiling: the most bytes the merge may use.
     static func plan(width: Int, height: Int, frames: Int, ceiling: Int) -> [Tile] {
         guard width > 0, height > 0 else { return [] }
-        let textures = max(1, frames) + 1
+        // Inputs, the output, and two extra tile textures for a 6-7 frame mean.
+        let textures = max(1, frames) + 3
         let budgetPerTile = max(1, ceiling / textures)
         let maxPixels = max(1, budgetPerTile / bytesPerPixel)
 
@@ -61,7 +62,7 @@ struct TilePlanner {
     /// The peak bytes a plan will hold at once.
     static func peakBytes(tiles: [Tile], frames: Int) -> Int {
         guard let largest = tiles.max(by: { $0.width * $0.height < $1.width * $1.height }) else { return 0 }
-        return largest.width * largest.height * bytesPerPixel * (max(1, frames) + 1)
+        return largest.width * largest.height * bytesPerPixel * (max(1, frames) + 3)
     }
 
     /// True when the plan stays under the ceiling.

@@ -64,7 +64,10 @@ Status words: **kept** (in the build), **rejected** (not in the build),
 - Why: a 48 MP stack of 7 frames at 8 bytes per pixel is 2.7 GB if held whole.
 - Result: **unmeasured on device**. The planner maths is checked by
   `Tools/tiling_check.py`, which prints the peak bytes for 12 MP and 48 MP.
-- Verdict: kept.
+  The first version undercounted: a 6-7 frame mean holds two extra tile
+  textures. With `frames + 3` the check now prints 80 MB for 12 MP x 7 and
+  48 MP x 7, both under the 512 MB ceiling.
+- Verdict: kept, with the corrected peak.
 
 ## E07 — Pre-capture ring buffer
 
@@ -131,3 +134,48 @@ Status words: **kept** (in the build), **rejected** (not in the build),
 - Why: the sharpest frame of three usually beats one frame chosen by luck.
 - Result: **unmeasured**.
 - Verdict: kept, off by default.
+
+## E15 — Colour matrix on the own demosaic path
+
+- Change: read `ColorMatrix1` (50721) and `CalibrationIlluminant1` (50778) from
+  the DNG, fold them with a Bradford D50-to-D65 adaptation when needed and the
+  XYZ-to-linear-Display-P3 matrix, and apply the single 3x3 after white balance
+  in the demosaic kernel.
+- Why: camera native RGB is not P3. The first version tagged it as P3, which
+  would have made the own path worse than the system fallback. A matrix that
+  maps neutral to near black is rejected, and the photo note says when the DNG
+  had no matrix.
+- Result: **unmeasured**. The matrix maths is pure arithmetic; the colour is not
+  checked against a real iPhone DNG yet.
+- Verdict: kept. This is the first thing to check on the owner's phone.
+
+## E16 — Ring buffer and gyro, now wired into capture
+
+- Change: the capture path reads the newest buffered preview frame at the press
+  and records its age, and drops any bracket frame whose angular speed is above
+  12 deg/s before the merge. The reference frame always stays.
+- Why: the buffer and the motion samples existed but nothing read them. A
+  blurred frame in a stack lowers the whole result, and the age of the buffered
+  frame is the honest measure of how close the press was to the moment seen.
+- Result: **unmeasured**. The age is shown in Settings after the first shot.
+- Verdict: kept.
+
+## E17 — Night Portrait face mask
+
+- Change: `CIDetector` finds faces in the reference frame; a 32x32 mask marks
+  them; the tone map gives that area a small lift and stronger skin protection.
+- Why: Night Portrait was Night with a different shadow lift. The brief asked
+  for face-aware tone mapping. This is detection and tone only: no reshaping,
+  no smoothing, no change to the face itself.
+- Result: **unmeasured**. Detection runs on the reference frame before tone
+  mapping; a frame with no face gets a 1x1 zero mask.
+- Verdict: kept.
+
+## E18 — Stated duration follows the real frame count
+
+- Change: `durationText` takes the frame count the thermal budget will really
+  use, and the preflight strip and the photo note both pass it.
+- Why: a hot phone takes fewer frames, so the old text promised a longer shot
+  than the phone would take.
+- Result: arithmetic only, checked by reading.
+- Verdict: kept.

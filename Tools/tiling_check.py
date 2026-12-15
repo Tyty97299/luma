@@ -15,7 +15,8 @@ MAX_TILE_HEIGHT = 512
 
 
 def plan(width, height, frames, ceiling):
-    textures = max(1, frames) + 1
+    # Inputs, the output, and two extra tile textures for a 6-7 frame mean.
+    textures = max(1, frames) + 3
     budget_per_tile = max(1, ceiling // textures)
     max_pixels = max(1, budget_per_tile // BYTES_PER_PIXEL)
 
@@ -45,7 +46,7 @@ def peak_bytes(tiles, frames):
     if not tiles:
         return 0
     largest = max(tiles, key=lambda tile: tile[2] * tile[3])
-    return largest[2] * largest[3] * BYTES_PER_PIXEL * (max(1, frames) + 1)
+    return largest[2] * largest[3] * BYTES_PER_PIXEL * (max(1, frames) + 3)
 
 
 def main():

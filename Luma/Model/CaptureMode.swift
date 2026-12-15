@@ -114,25 +114,27 @@ enum CaptureMode: String, CaseIterable, Identifiable, Codable, Sendable {
     }
 
     /// A stated duration, so the user knows what to expect before the press.
-    func estimatedSeconds(baseSeconds: Double) -> Double {
+    /// Pass the frame count the phone will really use: a hot phone takes fewer.
+    func estimatedSeconds(baseSeconds: Double, frames: Int? = nil) -> Double {
+        let count = max(1, frames ?? frameCount)
         switch self {
         case .photo:
             return 0.4
         case .night:
-            return 1.2 + Double(frameCount) * max(0.12, min(baseSeconds * 2, 0.4))
+            return 1.2 + Double(count) * max(0.12, min(baseSeconds * 2, 0.4))
         case .nightPortrait:
-            return 1.4 + Double(frameCount) * max(0.14, min(baseSeconds * 2, 0.4))
+            return 1.4 + Double(count) * max(0.14, min(baseSeconds * 2, 0.4))
         case .astro:
-            return 2.0 + Double(frameCount) * (longestExposure + 0.35)
+            return 2.0 + Double(count) * (longestExposure + 0.35)
         case .longExposure:
-            return 1.6 + Double(frameCount) * (longestExposure + 0.25)
+            return 1.6 + Double(count) * (longestExposure + 0.25)
         case .brightNight:
-            return 0.8 + Double(frameCount) * 0.22
+            return 0.8 + Double(count) * 0.22
         }
     }
 
-    func durationText(baseSeconds: Double) -> String {
-        let seconds = estimatedSeconds(baseSeconds: baseSeconds)
+    func durationText(baseSeconds: Double, frames: Int? = nil) -> String {
+        let seconds = estimatedSeconds(baseSeconds: baseSeconds, frames: frames)
         if seconds < 1 { return "under 1 s" }
         if seconds < 10 { return String(format: "about %.1f s", seconds) }
         return String(format: "about %.0f s", seconds)

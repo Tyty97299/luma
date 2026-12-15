@@ -66,3 +66,23 @@ resolution and says so before the shot. It does not pretend the frame is there.
 
 The owner installs tomorrow. CI builds only on a tag or a manual run with
 `publish = true`. A push to main publishes nothing.
+
+## D13 — The own demosaic uses the DNG's own colour matrix
+
+Camera native RGB is not Display P3. The reader takes `ColorMatrix1` and the
+calibration illuminant, adapts D50 to D65 when needed, and folds in the
+XYZ-to-P3 matrix, so the demosaic applies one 3x3 after white balance. If the
+file has no usable matrix the app says so in the photo's details instead of
+tagging wrong colour as P3.
+
+## D14 — Night Portrait detects faces, it does not change them
+
+The face mask comes from `CIDetector` bounds and only lifts exposure and
+protects skin tone inside them. No reshaping, no smoothing, no generated
+detail. The brief forbids face changes, and this stays on the right side of it.
+
+## D15 — A blurred frame is dropped, not merged
+
+The gyro sample attached to each frame decides. Above 12 deg/s the frame is
+left out of the stack, and the photo note counts what was dropped. The
+reference frame is never dropped, so a merge always has a base.
