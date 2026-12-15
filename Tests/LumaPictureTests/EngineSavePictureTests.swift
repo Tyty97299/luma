@@ -197,7 +197,7 @@ final class EngineSavePictureTests: XCTestCase {
         // DNG: measure only if this ImageIO can write one.
         let dngURL = tmp.appendingPathComponent("test.dng")
         var dngText: String
-        if let destination = CGImageDestinationCreateWithURL(dngURL as CFURL, UTType.dng.identifier as CFString, 1, nil) {
+        if let destination = CGImageDestinationCreateWithURL(dngURL as CFURL, "com.adobe.raw-image" as CFString, 1, nil) {
             let props: [CFString: Any] = [kCGImagePropertyOrientation: 1,
                                           kCGImagePropertyColorModel: "RGB",
                                           kCGImagePropertyProfileName: "Display P3",
@@ -221,7 +221,7 @@ final class EngineSavePictureTests: XCTestCase {
             dngText = "ImageIO returned no DNG destination (UTType.dng is not writable); the workspace has no DNG writer, so no DNG round-trip is measured."
         }
 
-        let report = [
+        let report = ([
             "The app's HEIF writer (`PhotoEncoder.writeHEIF`) through the real ImageIO encoder and decoder. A 96 x 64 Display P3 image carried ISO 800, 1/60 s, 6.86 mm, the lens name, date 2026-05-29 and note \"Luma engine · Photo\". A 120 x 90 image carried orientation 6.",
             "",
             "| field | promised | read back | survived |",
@@ -232,7 +232,7 @@ final class EngineSavePictureTests: XCTestCase {
             "- Orientation 1 (straightened): \(o1 == 1 ? "kept" : "not kept"). Orientation 6 (portrait not straightened): \(o6OK ? "kept, displays \(display)" : "not kept").",
             "- DNG: \(dngText)",
             "- Per-shot `sourceNote` and `mergeNote` are not in the HEIF; they live in Luma's ShotLibrary JSON index. Only the fields above are embedded."
-        ].joined(separator: "\n")
+        ]).joined(separator: "\n")
         PictureReport.section("Save round-trip", report)
 
         XCTAssertTrue(r1.ok, "PhotoEncoder.writeHEIF failed")
