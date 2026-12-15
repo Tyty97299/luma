@@ -5,6 +5,7 @@ import UIKit
 
 /// Keeps Luma's own copy of every shot, plus the RAW frames the last few shots
 /// came from, so a look can be changed later without shooting again.
+@MainActor
 final class ShotLibrary: ObservableObject {
     @Published private(set) var shots: [Shot] = []
     @Published private(set) var lastMessage: String?

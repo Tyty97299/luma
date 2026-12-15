@@ -102,10 +102,11 @@ struct CompareView: View {
     }
 
     private var applePicker: some View {
-        Panel("2. Pick the same scene from the iPhone Camera") {
+        let needsAppleImage = appleImage == nil
+        return Panel("2. Pick the same scene from the iPhone Camera") {
             HStack {
                 PhotosPicker(selection: $appleItem, matching: .images) {
-                    Label(appleImage == nil ? "Choose a photo" : "Choose another", systemImage: "photo.badge.plus")
+                    Label(needsAppleImage ? "Choose a photo" : "Choose another", systemImage: "photo.badge.plus")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
