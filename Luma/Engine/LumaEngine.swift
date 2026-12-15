@@ -182,7 +182,7 @@ final class LumaEngine {
             if let own = ownDevelop(url: frame.url, calibration: request.calibration) {
                 decoded.append(own)
             } else if let fallback = RawDeveloper.develop(url: frame.url, options: .init()) {
-                decoded.append((decodeOrientation(fallback), fallback.source, false))
+                decoded.append((fallback.image, fallback.source, false))
             }
         }
         guard decoded.count == bundle.frames.count, decoded.isEmpty == false else {
@@ -288,7 +288,7 @@ final class LumaEngine {
                                                  planeWidth: referencePlane.width,
                                                  planeHeight: referencePlane.height)
                 }
-                aligned.append(image.oriented(.up))
+                aligned.append(image)
                 alignedGains.append(index < frameGains.count ? frameGains[index] : 1)
             }
 
@@ -327,32 +327,28 @@ final class LumaEngine {
             sourceNote = "\(sourceNote) · \(mergeNote ?? "")"
         }
 
-        // The horizon: one decision for the plan and the note. The flat field
-        // already ran in sensor space, where its map belongs, and every frame is
-        // upright here, so this is the only rotation and EXIF orientation stays 1.
+        // Orientation and horizon: one plan, one rotation. The frames are still
+        // sensor-native here, and the flat field already ran in sensor space.
+        // This single transform bakes the device orientation and the
+        // straightening angle together, and EXIF orientation stays 1.
+        let uprightPlan = OrientationMath.plan(orientation: bundle.orientation,
+                                               sensorWidth: Int(reference.extent.width.rounded()),
+                                               sensorHeight: Int(reference.extent.height.rounded()),
+                                               rawRollDegrees: bundle.rollDegrees,
+                                               straightenEnabled: request.straightenHorizon)
         var straightenNote: String?
-        let straighten = GeometryMath.straightenDecision(rollDegrees: bundle.rollDegrees,
-                                                         width: Int(reference.extent.width.rounded()),
-                                                         height: Int(reference.extent.height.rounded()),
-                                                         enabled: request.straightenHorizon)
-        if let plan = straighten.plan {
+        if uprightPlan.straighten.plan != nil {
             stage(0.46, "Straightening horizon")
-            let radians = plan.rotationDegrees * .pi / 180
-            let rotated = reference.transformed(by: CGAffineTransform(rotationAngle: CGFloat(radians)))
-            let centre = CGPoint(x: rotated.extent.midX, y: rotated.extent.midY)
-            let rect = CGRect(x: (centre.x - CGFloat(plan.width) / 2).rounded(),
-                              y: (centre.y - CGFloat(plan.height) / 2).rounded(),
-                              width: CGFloat(plan.width),
-                              height: CGFloat(plan.height))
-            reference = rotated.cropped(to: rect)
-                .transformed(by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
-            straightenNote = straighten.note(rollDegrees: bundle.rollDegrees)
+            straightenNote = uprightPlan.straighten.note(rollDegrees: uprightPlan.geometryRollDegrees)
             sourceNote += " · \(straightenNote ?? "")"
+        } else if bundle.orientation != .portrait {
+            stage(0.46, "Turning upright")
         }
+        reference = OrientationMath.uprightImage(reference, plan: uprightPlan)
         if request.measure {
             sourceNote += String(format: " · roll %.1f°", bundle.rollDegrees)
             if straightenNote == nil {
-                sourceNote += " · \(straighten.note(rollDegrees: bundle.rollDegrees))"
+                sourceNote += " · \(uprightPlan.straighten.note(rollDegrees: uprightPlan.geometryRollDegrees))"
             }
         }
 
@@ -488,17 +484,12 @@ final class LumaEngine {
 
         guard var image = CIImage(mtlTexture: output, options: [.colorSpace: linearSpace]) else { return nil }
         var noteSuffix = ""
-        // The flat field belongs to the sensor, so it must run before the
-        // orientation is applied. After a 90 degree turn it would be rotated.
+        // The flat field belongs to the sensor, so it runs in sensor space.
+        // The image stays sensor-native here; the engine bakes orientation and
+        // straightening together in one rotation after the merge.
         if calibration.flat != nil, let corrected = applyFlat(image, calibration: calibration, kernels: kernels) {
             image = corrected
             noteSuffix = " · flat field"
-        }
-        let orientation = RawDeveloper.exifOrientation(url: url)
-        if [5, 6, 7, 8].contains(orientation),
-           image.extent.width > image.extent.height,
-           let value = CGImagePropertyOrientation(rawValue: UInt32(orientation)) {
-            image = image.oriented(value)
         }
         let megapixels = Double(bayer.width * bayer.height) / 1_000_000
         let note = bayer.hasColorMatrix
@@ -678,17 +669,6 @@ final class LumaEngine {
     }
 
     // MARK: - Stages
-
-    private func decodeOrientation(_ decoded: RawDeveloper.Output) -> CIImage {
-        var image = decoded.image
-        if decoded.isRaw, decoded.orientation != 1, [5, 6, 7, 8].contains(decoded.orientation) {
-            let sensorIsLandscape = image.extent.width > image.extent.height
-            if sensorIsLandscape, let orientation = CGImagePropertyOrientation(rawValue: UInt32(decoded.orientation)) {
-                image = image.oriented(orientation)
-            }
-        }
-        return image
-    }
 
     private func applyFlat(_ image: CIImage, calibration: CalibrationSnapshot, kernels: Kernels) -> CIImage? {
         guard let flat = calibration.flat,
