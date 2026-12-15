@@ -71,7 +71,7 @@ extension EnginePictureTests {
             XCTAssertLessThan(blackShare, 3.0, entry.name)
         }
         lines.append("")
-        lines.append(String(format: "reading: every preset now lands pure black at or within 1/255 of zero (worst %.4f, %.2f/255); the before values were 0.0250 (6.4/255, Standard), 0.1086 (27.7/255, Natural) and 0.0950 (24.2/255, Bright Night) in pass 5. The colour-contrast pedestal that Natural's contrast 0.9 adds at black is taken off with the same black foot. Level count kept, ramp monotonic, no white clipping, and the first ramp step stays pure black (1.6% of frame pixels).", worstBlack, worstBlack * 255))
+        lines.append(String(format: "reading: every preset now lands pure black at or within 1/255 of zero (worst %.4f, %.2f/255); the before values were 0.0250 (6.4/255, Standard), 0.1086 (27.7/255, Natural) and 0.0950 (24.2/255, Bright Night) in pass 5. The colour-contrast pedestal that Natural's contrast 0.9 adds at black is taken off with the same black foot. Level count kept, ramp monotonic, no white clipping, and the first ramp step stays pure black (1.6%% of frame pixels).", worstBlack, worstBlack * 255))
         PictureReport.section("Dark frame and shadow lift", lines.joined(separator: "\n"))
     }
 
