@@ -32,31 +32,38 @@ extension EnginePictureTests {
 
     private func bracketSection(title: String,
                                 note: String,
-                                kernel: ([Plane], MTLDevice) throws -> Plane,
+                                kernel: ([Plane], [Float], MTLDevice) throws -> Plane,
                                 device: MTLDevice) throws -> String {
         var lines: [String] = [note, ""]
 
+        // The engine derives each frame's gain from shutter and ISO: for -2, 0
+        // and +2 EV against the base frame this is 4, 1 and 0.25.
+        let gains = [-2.0, 0.0, 2.0].map { ev in
+            PhotoTuning.exposureGain(seconds: (1.0 / 60.0) * pow(2.0, ev), iso: 100,
+                                     referenceSeconds: 1.0 / 60.0, referenceISO: 100)
+        }
+
         // Highlight headroom: scene 1.6 linear. The base frame clips at 1.0.
         let highlightScene = Plane.flat(width: 8, height: 8, Pixel(1.6, 1.6, 1.6))
-        let highlightOut = try kernel(bracketFrames(highlightScene), device)
+        let highlightOut = try kernel(bracketFrames(highlightScene), gains, device)
         let highlight = luma(highlightOut.pixels[4 * 8 + 4])
         let highlightStops = highlight > 0 ? log2(Double(highlight)) : -99.0
 
         // A second patch just above the bright frame's clip point (0.25).
         let midScene = Plane.flat(width: 8, height: 8, Pixel(0.5, 0.5, 0.5))
-        let midOut = try kernel(bracketFrames(midScene), device)
+        let midOut = try kernel(bracketFrames(midScene), gains, device)
         let mid = luma(midOut.pixels[4 * 8 + 4])
 
         // Dark patch and a 12-step dark ramp at half-stop spacing.
         let darkScene = Plane.flat(width: 8, height: 8, Pixel(0.0005, 0.0005, 0.0005))
-        let darkOut = try kernel(bracketFrames(darkScene), device)
+        let darkOut = try kernel(bracketFrames(darkScene), gains, device)
         let dark = luma(darkOut.pixels[4 * 8 + 4])
         let darkPercent = (dark / 0.0005 - 1) * 100
 
         let steps = (0..<12).map { Float(0.002 * pow(2.0, -Double(11 - $0) / 3.0)) }
         let darkRampScene = Plane(width: 12, height: 8) { x, _ in Pixel(steps[x], steps[x], steps[x]) }
         let darkRampFrames = bracketFrames(darkRampScene)
-        let darkRampOut = try kernel(darkRampFrames, device)
+        let darkRampOut = try kernel(darkRampFrames, gains, device)
         var rampNonzero = 0, rampWithin = 0, baseNonzero = 0, baseWithin = 0
         for x in 0..<12 {
             let value = luma(darkRampOut.pixels[4 * 12 + x])
@@ -69,7 +76,7 @@ extension EnginePictureTests {
 
         // Neutral grey 0.18 across the blend.
         let greyScene = Plane.flat(width: 8, height: 8, Pixel(0.18, 0.18, 0.18))
-        let greyOut = try kernel(bracketFrames(greyScene), device)
+        let greyOut = try kernel(bracketFrames(greyScene), gains, device)
         let grey = greyOut.pixels[4 * 8 + 4]
         let greySpread = (max(grey.x, max(grey.y, grey.z)) - min(grey.x, min(grey.y, grey.z))) * 255
         let greyError = (luma(grey) / 0.18 - 1) * 100
@@ -79,7 +86,7 @@ extension EnginePictureTests {
             let value = Float(0.02 * pow(2.0, 7.0 * Double(x) / 255.0))
             return Pixel(value, value, value)
         }
-        let gradientOut = try kernel(bracketFrames(gradientScene), device)
+        let gradientOut = try kernel(bracketFrames(gradientScene), gains, device)
         var gradientMean: Float = 0
         var gradientMax: Float = 0
         var gradientSeam: Float = 0
@@ -106,7 +113,7 @@ extension EnginePictureTests {
             let value: Float = x < 48 ? 1.6 : 1.6 * (1 + 0.2 * checker)
             return Pixel(value, value, value)
         }
-        let blockOut = try kernel(bracketFrames(blockScene), device)
+        let blockOut = try kernel(bracketFrames(blockScene), gains, device)
         func blockMeans(_ plane: Plane) -> (left: Float, right: Float) {
             var left: Float = 0, right: Float = 0
             for x in 40..<46 { left += displayLevel(plane.pixels[24 * 96 + x]) / 6 }
@@ -122,15 +129,21 @@ extension EnginePictureTests {
         lines.append(String(format: "Neutral grey 0.18: output %.2f/%.2f/%.2f on 8-bit levels, channel spread %.3f levels, luma error %+.2f%%.", grey.x * 255, grey.y * 255, grey.z * 255, greySpread, greyError))
         lines.append(String(format: "Smooth 7-stop gradient (256 px, 0.02 to 2.56): display error mean %.2f, max %.2f levels; seam = max excess adjacent step %+.2f levels.", gradientMean, gradientMax, gradientSeam))
         lines.append(String(format: "Frame seam (flat 1.6 next to a texture at 1.6 +/- 20%%): mean right-minus-left level differs from truth by %+.2f levels.", blockSeam))
-        _ = title
+        let passed = highlight > 1.55 && abs(mid - 0.5) < 0.01 && abs(darkPercent) < 30
+            && rampNonzero == 12 && rampWithin >= 10 && rampNonzero > baseNonzero
+            && greySpread < 0.1 && abs(greyError) < 0.5
+            && gradientMean < 0.5 && abs(gradientSeam) < 1.0 && abs(blockSeam) < 1.0
+        lines.append("")
+        lines.append("verdict: \(passed ? "pass" : "check") (guards: highlight > 1.55 linear, 0.5 within 0.01, dark within 30%, dark ramp 12/12 nonzero and at least 10/12 within 25%, grey spread < 0.1 level and error < 0.5%, gradient error mean < 0.5 level, seam within 1 level)")
+        XCTAssertTrue(passed, "\(title) numbers outside the guarded bounds")
         return lines.joined(separator: "\n")
     }
 
     func testExposureFusionOnSyntheticBracket() throws {
         let (device, _) = try requireGPU()
         let text = try bracketSection(title: "Exposure fusion",
-                                      note: "`luma_fuse` on three frames of one neutral scene at -2, 0 and +2 EV (10-bit quantised, clipped to [0, 1]). Output is read in the base frame's exposure units; display levels use ColorScience.filmic.",
-                                      kernel: { frames, device in try self.fuseKernel(frames, device: device) },
+                                      note: "`luma_fuse` with the engine's arguments (PhotoTuning.bracket(): shadowHigh 0.08, shadowPower 3, highlightLow 0.92, highlightHigh 0.995; gains 4, 1, 0.25 from PhotoTuning.exposureGain) on three frames of one neutral scene at -2, 0 and +2 EV (10-bit quantised, clipped to [0, 1]). Weights come from the raw frames; the blend adds gain-normalised radiance. Output is read in the base frame's exposure units; display levels use ColorScience.filmic.",
+                                      kernel: { frames, gains, device in try self.fuseKernel(frames, gains: gains, device: device) },
                                       device: device)
         PictureReport.section("Exposure fusion", text)
     }
@@ -138,8 +151,8 @@ extension EnginePictureTests {
     func testLightenOnSyntheticBracket() throws {
         let (device, _) = try requireGPU()
         let text = try bracketSection(title: "Lighten",
-                                      note: "`luma_lighten` on the same three-frame bracket (-2, 0 and +2 EV, 10-bit quantised, clipped to [0, 1]). Output is read in the base frame's exposure units; display levels use ColorScience.filmic.",
-                                      kernel: { frames, device in try self.lightenKernel(frames, device: device) },
+                                      note: "`luma_lighten` in one pass (PhotoTuning.bracket().highlightHigh 0.995; gains 4, 1, 0.25 from PhotoTuning.exposureGain) on the same three-frame bracket (-2, 0 and +2 EV, 10-bit quantised, clipped to [0, 1]). Among frames with max channel <= highlightHigh the one with the largest raw luma wins (finest quantisation); all clipped falls back to the highest normalised radiance; equal gains keep the per-channel maximum. Output is read in the base frame's exposure units; display levels use ColorScience.filmic.",
+                                      kernel: { frames, gains, device in try self.lightenKernel(frames, gains: gains, device: device) },
                                       device: device)
         PictureReport.section("Lighten", text)
     }
