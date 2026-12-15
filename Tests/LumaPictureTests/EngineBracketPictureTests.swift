@@ -1,0 +1,147 @@
+#if canImport(Metal)
+import XCTest
+import Foundation
+import Metal
+@testable import LumaMath
+
+/// A synthetic bracket: three frames of one neutral scene at -2, 0 and +2 EV,
+/// each clipped to [0, 1] and quantised to 10 bits, as a processed frame
+/// would be. Index 0 is the dark frame, 1 the base frame, 2 the bright frame.
+private func bracketFrames(_ scene: Plane) -> [Plane] {
+    let quantum: Float = 1.0 / 1023.0
+    return [-2.0, 0.0, 2.0].map { ev in
+        let exposure = Float(pow(2.0, ev))
+        return Plane(width: scene.width, height: scene.height, pixels: scene.pixels.map { pixel in
+            let raw = pixel * exposure
+            let clipped = Pixel(min(max(raw.x, 0), 1), min(max(raw.y, 0), 1), min(max(raw.z, 0), 1))
+            return Pixel((clipped.x / quantum).rounded() * quantum,
+                         (clipped.y / quantum).rounded() * quantum,
+                         (clipped.z / quantum).rounded() * quantum)
+        })
+    }
+}
+
+/// Display-encoded 8-bit level along the engine's curve: ColorScience.filmic
+/// (filmic shoulder plus the 1/2.2 encode) applied to linear light.
+private func displayLevel(_ pixel: Pixel) -> Float {
+    Float(ColorScience.filmic(Double(max(luma(pixel), 0)))) * 255
+}
+
+extension EnginePictureTests {
+    // MARK: - 11. Exposure fusion and lighten on a synthetic bracket
+
+    private func bracketSection(title: String,
+                                note: String,
+                                kernel: ([Plane], MTLDevice) throws -> Plane,
+                                device: MTLDevice) throws -> String {
+        var lines: [String] = [note, ""]
+
+        // Highlight headroom: scene 1.6 linear. The base frame clips at 1.0.
+        let highlightScene = Plane.flat(width: 8, height: 8, Pixel(1.6, 1.6, 1.6))
+        let highlightOut = try kernel(bracketFrames(highlightScene), device: device)
+        let highlight = luma(highlightOut.pixels[4 * 8 + 4])
+        let highlightStops = highlight > 0 ? log2(highlight) : -99
+
+        // A second patch just above the bright frame's clip point (0.25).
+        let midScene = Plane.flat(width: 8, height: 8, Pixel(0.5, 0.5, 0.5))
+        let midOut = try kernel(bracketFrames(midScene), device: device)
+        let mid = luma(midOut.pixels[4 * 8 + 4])
+
+        // Dark patch and a 12-step dark ramp at half-stop spacing.
+        let darkScene = Plane.flat(width: 8, height: 8, Pixel(0.0005, 0.0005, 0.0005))
+        let darkOut = try kernel(bracketFrames(darkScene), device: device)
+        let dark = luma(darkOut.pixels[4 * 8 + 4])
+        let darkPercent = (dark / 0.0005 - 1) * 100
+
+        let steps = (0..<12).map { Float(0.002 * pow(2.0, -Double(11 - $0) / 3.0)) }
+        let darkRampScene = Plane(width: 12, height: 8) { x, _ in Pixel(steps[x], steps[x], steps[x]) }
+        let darkRampFrames = bracketFrames(darkRampScene)
+        let darkRampOut = try kernel(darkRampFrames, device: device)
+        var rampNonzero = 0, rampWithin = 0, baseNonzero = 0, baseWithin = 0
+        for x in 0..<12 {
+            let value = luma(darkRampOut.pixels[4 * 12 + x])
+            let base = luma(darkRampFrames[1].pixels[4 * 12 + x])
+            if value > 0 { rampNonzero += 1 }
+            if abs(value - steps[x]) <= 0.25 * steps[x] { rampWithin += 1 }
+            if base > 0 { baseNonzero += 1 }
+            if abs(base - steps[x]) <= 0.25 * steps[x] { baseWithin += 1 }
+        }
+
+        // Neutral grey 0.18 across the blend.
+        let greyScene = Plane.flat(width: 8, height: 8, Pixel(0.18, 0.18, 0.18))
+        let greyOut = try kernel(bracketFrames(greyScene), device: device)
+        let grey = greyOut.pixels[4 * 8 + 4]
+        let greySpread = (max(grey.x, max(grey.y, grey.z)) - min(grey.x, min(grey.y, grey.z))) * 255
+        let greyError = (luma(grey) / 0.18 - 1) * 100
+
+        // Smooth 7-stop gradient 0.02 to 2.56 linear, 256 px wide: error and seam.
+        let gradientScene = Plane(width: 256, height: 8) { x, _ in
+            let value = Float(0.02 * pow(2.0, 7.0 * Double(x) / 255.0))
+            return Pixel(value, value, value)
+        }
+        let gradientOut = try kernel(bracketFrames(gradientScene), device: device)
+        var gradientMean: Float = 0
+        var gradientMax: Float = 0
+        var gradientSeam: Float = 0
+        var previousOut: Float = 0, previousTruth: Float = 0
+        for x in 0..<256 {
+            let out = displayLevel(gradientOut.pixels[4 * 256 + x])
+            let truth = displayLevel(gradientScene.pixels[4 * 256 + x])
+            let error = abs(out - truth)
+            gradientMean += error / 256
+            gradientMax = max(gradientMax, error)
+            if x > 0 {
+                let excess = abs(out - previousOut) - abs(truth - previousTruth)
+                gradientSeam = max(gradientSeam, excess)
+            }
+            previousOut = out
+            previousTruth = truth
+        }
+
+        // Seam between flat and textured highlight zones, both scene 1.6 with a
+        // 20% 2x2 checker on the right half only. Right minus left mean level,
+        // compared with the truth's own difference (checker + filmic).
+        let blockScene = Plane(width: 96, height: 48) { x, y in
+            let checker: Float = ((x / 2 + y / 2) % 2 == 0) ? 1 : -1
+            let value: Float = x < 48 ? 1.6 : 1.6 * (1 + 0.2 * checker)
+            return Pixel(value, value, value)
+        }
+        let blockOut = try kernel(bracketFrames(blockScene), device: device)
+        func blockMeans(_ plane: Plane) -> (left: Float, right: Float) {
+            var left: Float = 0, right: Float = 0
+            for x in 40..<46 { left += displayLevel(plane.pixels[24 * 96 + x]) / 6 }
+            for x in 50..<56 { right += displayLevel(plane.pixels[24 * 96 + x]) / 6 }
+            return (left, right)
+        }
+        let blockTruth = blockMeans(blockScene)
+        let blockOutMeans = blockMeans(blockOut)
+        let blockSeam = (blockOutMeans.right - blockOutMeans.left) - (blockTruth.right - blockTruth.left)
+
+        lines.append(String(format: "Highlight: scene 1.6 linear (base frame clips at 1.0) -> %.3f linear, %+.2f stop above the base clip point. Scene 0.5 -> %.3f.", highlight, highlightStops, mid))
+        lines.append(String(format: "Shadows: scene 0.0005 -> %.5f (%+.0f%% against truth); 12-step dark ramp (0.000157 to 0.002, half-stop steps): nonzero %d/12 (base frame %d/12), within 25%% %d/12 (base frame %d/12).", dark, darkPercent, rampNonzero, baseNonzero, rampWithin, baseWithin))
+        lines.append(String(format: "Neutral grey 0.18: output %.2f/%.2f/%.2f on 8-bit levels, channel spread %.3f levels, luma error %+.2f%%.", grey.x * 255, grey.y * 255, grey.z * 255, greySpread, greyError))
+        lines.append(String(format: "Smooth 7-stop gradient (256 px, 0.02 to 2.56): display error mean %.2f, max %.2f levels; seam = max excess adjacent step %+.2f levels.", gradientMean, gradientMax, gradientSeam))
+        lines.append(String(format: "Frame seam (flat 1.6 next to a texture at 1.6 +/- 20%%): mean right-minus-left level differs from truth by %+.2f levels.", blockSeam))
+        _ = title
+        return lines.joined(separator: "\n")
+    }
+
+    func testExposureFusionOnSyntheticBracket() throws {
+        let (device, _) = try requireGPU()
+        let text = try bracketSection(title: "Exposure fusion",
+                                      note: "`luma_fuse` on three frames of one neutral scene at -2, 0 and +2 EV (10-bit quantised, clipped to [0, 1]). Output is read in the base frame's exposure units; display levels use ColorScience.filmic.",
+                                      kernel: { frames, device in try self.fuseKernel(frames, device: device) },
+                                      device: device)
+        PictureReport.section("Exposure fusion", text)
+    }
+
+    func testLightenOnSyntheticBracket() throws {
+        let (device, _) = try requireGPU()
+        let text = try bracketSection(title: "Lighten",
+                                      note: "`luma_lighten` on the same three-frame bracket (-2, 0 and +2 EV, 10-bit quantised, clipped to [0, 1]). Output is read in the base frame's exposure units; display levels use ColorScience.filmic.",
+                                      kernel: { frames, device in try self.lightenKernel(frames, device: device) },
+                                      device: device)
+        PictureReport.section("Lighten", text)
+    }
+}
+#endif
