@@ -3,7 +3,8 @@ import Foundation
 
 /// Scores how sharp a frame is, so a burst can keep the best one.
 ///
-/// The score is the variance of a Laplacian on a 192-pixel luminance plane. It
+/// The score is the variance of a Laplacian on the 512-pixel luminance plane
+/// (the same `FrameAligner.lumaPlane` the aligner uses). It
 /// is the same measure the Compare screen reports, so the number the picker uses
 /// and the number the user sees mean the same thing.
 enum Sharpness {

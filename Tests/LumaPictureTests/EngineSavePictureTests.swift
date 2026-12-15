@@ -230,7 +230,7 @@ final class EngineSavePictureTests: XCTestCase {
         }
 
         let report = ([
-            "The app's HEIF writer (`PhotoEncoder.writeHEIF`) through the real ImageIO encoder and decoder. A 96 x 64 Display P3 image carried ISO 800, 1/60 s, 6.86 mm, the lens name, date 2026-05-29 and note \"Luma engine - Photo\". A 120 x 90 image carried orientation 6.",
+            "The app's HEIF writer (`PhotoEncoder.writeHEIF`) through the real ImageIO encoder and decoder. A 96 x 64 Display P3 image carried ISO 800, 1/60 s, 6.86 mm, the lens name, date 2026-05-28 20:26:40 and note \"Luma engine - Photo\". A 120 x 90 image carried orientation 6.",
             "",
             "| field | promised | read back | survived |",
             "| --- | --- | --- | --- |"
