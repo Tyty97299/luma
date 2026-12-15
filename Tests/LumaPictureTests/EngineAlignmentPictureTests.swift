@@ -388,18 +388,28 @@ final class EngineAlignmentPictureTests: XCTestCase {
         var error: Double = 0
         XCTAssertEqual(alignedPlane.width, referencePlane.width)
         XCTAssertEqual(alignedPlane.height, referencePlane.height)
-        let count = min(alignedPlane.values.count, referencePlane.values.count)
-        for index in 0..<count {
-            let a = Double(referencePlane.values[index])
-            let b = Double(alignedPlane.values[index])
-            dot += a * b
-            normA += a * a
-            normB += b * b
-            error += (a - b) * (a - b)
+        // The moved frame was rasterised inside the fixed reference frame, so
+        // the outer strip where it shifted out is clipped. Compare the interior
+        // that actually contains scene in both frames.
+        let margin = 16
+        let planeWidth = min(alignedPlane.width, referencePlane.width)
+        let planeHeight = min(alignedPlane.height, referencePlane.height)
+        var count = 0
+        for y in margin..<(planeHeight - margin) {
+            for x in margin..<(planeWidth - margin) {
+                let index = y * planeWidth + x
+                let a = Double(referencePlane.values[index])
+                let b = Double(alignedPlane.values[index])
+                dot += a * b
+                normA += a * a
+                normB += b * b
+                error += (a - b) * (a - b)
+                count += 1
+            }
         }
         let correlation = dot / sqrt(max(normA * normB, 1e-12))
         let rms = sqrt(error / Double(max(count, 1))) * 255
-        let text = String(format: "CoreImage path (CIImage -> lumaPlane -> estimateTransform -> aligned -> lumaPlane): estimated shift (%.3f, %.3f) px, rotation %.3f deg, correlation with reference %.4f, RMS difference %.3f/255.", estimate.dx, estimate.dy, estimate.rotationDegrees, correlation, rms)
+        let text = String(format: "CoreImage path (CIImage -> lumaPlane -> estimateTransform -> aligned -> lumaPlane): estimated shift (%.3f, %.3f) px, rotation %.3f deg, interior (16 px border excluded where the moved frame was clipped) correlation with reference %.4f, RMS difference %.3f/255.", estimate.dx, estimate.dy, estimate.rotationDegrees, correlation, rms)
         PictureReport.section("Frame alignment CoreImage path", text)
         XCTAssertEqual(estimate.dx, dx, accuracy: 0.75, "CoreImage estimated dx")
         XCTAssertEqual(estimate.dy, dy, accuracy: 0.75, "CoreImage estimated dy")
