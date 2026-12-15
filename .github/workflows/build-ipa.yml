@@ -1,7 +1,7 @@
 name: Build unsigned IPA
 
 # Publishing is deliberate. A push to main builds and tests, and never publishes.
-#   - Push a tag (v1.0.1) to build and attach the IPA to that release.
+#   - Push a tag (v1.1.0) to build and attach the IPA to that release.
 #   - Or run this workflow by hand with publish = true.
 on:
   workflow_dispatch:
@@ -55,6 +55,10 @@ jobs:
           # A run with zero test cases is a failure, not a pass. Cases skipped
           # because the runner has no Metal device are allowed; the report says so.
           if ! grep -Eq "Executed [1-9][0-9]* tests, with (0 failures|[0-9]+ tests skipped and 0 failures)" /tmp/swifttest.log; then
+            # Put the compiler or test errors where the API can read them.
+            grep -E "error:|Fatal error|failed" /tmp/swifttest.log | head -n 12 | sed 's/%/%25/g' | while IFS= read -r line; do
+              echo "::error title=Swift test::${line}"
+            done
             echo "::error title=Tests::swift test ran no tests or not all passed"
             exit 1
           fi
