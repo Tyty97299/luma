@@ -58,7 +58,8 @@ struct RootView: View {
             if permissions.camera == .notDetermined {
                 _ = await permissions.askCamera()
             }
-            if permissions.cameraAllowed == false || permissions.photos == .notDetermined {
+            let photosNeedsSettings = permissions.photos == .denied || permissions.photos == .restricted
+            if permissions.cameraAllowed == false || permissions.photos == .notDetermined || photosNeedsSettings {
                 withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
                     showPermissionCard = true
                 }
@@ -87,6 +88,7 @@ private struct PermissionsCard: View {
                 Text("Before you shoot")
                     .font(Theme.TypeScale.title)
                     .foregroundStyle(Theme.textPrimary)
+                    .accessibilityIdentifier("permissions-title")
             }
 
             Text("Luma needs the camera to take photos, and the photo library to save them. Everything is processed on this iPhone. Nothing is uploaded.")
@@ -94,13 +96,13 @@ private struct PermissionsCard: View {
                 .foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            PermissionRow(title: "Camera", status: permissions.cameraLabel, granted: permissions.cameraAllowed) {
+            PermissionRow(identifier: "camera", title: "Camera", status: permissions.cameraLabel, granted: permissions.cameraAllowed) {
                 Task { _ = await permissions.askCamera() }
             } openSettings: {
                 permissions.openSettings()
             }
 
-            PermissionRow(title: "Photos", status: permissions.photosLabel, granted: permissions.photosAllowed) {
+            PermissionRow(identifier: "photos", title: "Photos", status: permissions.photosLabel, granted: permissions.photosAllowed) {
                 Task { _ = await permissions.askPhotos() }
             } openSettings: {
                 permissions.openSettings()
@@ -118,20 +120,17 @@ private struct PermissionsCard: View {
             .buttonStyle(.borderedProminent)
             .tint(Theme.accent)
             .disabled(permissions.isAsking)
+            .accessibilityIdentifier("permissions-dismiss")
         }
         .padding(Theme.Space.large)
-        .background {
-            RoundedRectangle(cornerRadius: 32, style: .continuous)
-                .fill(Theme.surface)
-                .overlay(RoundedRectangle(cornerRadius: 32, style: .continuous)
-                    .strokeBorder(Theme.hairline, lineWidth: 0.7))
-                .shadow(color: .black.opacity(0.45), radius: 30, y: 16)
-        }
+        .glassSurface(cornerRadius: 32, overDark: true)
+        .shadow(color: .black.opacity(0.45), radius: 30, y: 16)
         .padding(Theme.Space.screen)
     }
 }
 
 private struct PermissionRow: View {
+    var identifier: String
     var title: String
     var status: String
     var granted: Bool
@@ -146,9 +145,11 @@ private struct PermissionRow: View {
                 Text(title)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Theme.textPrimary)
+                    .accessibilityIdentifier("permission-\(identifier)-title")
                 Text(status)
                     .font(.caption)
                     .foregroundStyle(Theme.textTertiary)
+                    .accessibilityIdentifier("permission-\(identifier)-status")
             }
             Spacer()
             if granted == false {
@@ -158,6 +159,7 @@ private struct PermissionRow: View {
                 }
                 .buttonStyle(.bordered)
                 .tint(Theme.accent)
+                .accessibilityIdentifier("permission-\(identifier)-action")
             }
         }
         .padding(.vertical, 2)
