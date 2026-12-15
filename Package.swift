@@ -18,8 +18,11 @@ let package = Package(
             name: "LumaMath",
             path: "Luma",
             sources: [
+                "Camera/MotionPicker.swift",
                 "Engine/ColorScience.swift",
                 "Engine/CoreImageStages.swift",
+                "Engine/FrameAligner.swift",
+                "Engine/PhotoEncoder.swift",
                 "Engine/GeometryMath.swift",
                 "Engine/NoiseModel.swift",
                 "Engine/PhotoTuning.swift",
