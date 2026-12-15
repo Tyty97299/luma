@@ -325,7 +325,6 @@ final class LumaEngine {
         reference = toneMap(reference, look: request.look, mode: request.mode, tuning: tuning,
                             skinProtect: request.skinProtect,
                             faceMask: faceMask,
-                            faceProtect: request.mode == .nightPortrait ? 0.65 : 0,
                             kernels: kernels)
 
         stage(0.70, "Removing noise")
@@ -662,7 +661,7 @@ final class LumaEngine {
         filter?.setValue(image, forKey: kCIInputImageKey)
         filter?.setValue(CIVector(x: gains.red, y: 0, z: 0, w: 0), forKey: "inputRVector")
         filter?.setValue(CIVector(x: 0, y: gains.green, z: 0, w: 0), forKey: "inputGVector")
-        filter?.setValue(CIVector(x: 0, y: 0, z: gains.blue, w: 0), forKey: "inputBVector")
+        filter?.setValue(CIVector(x: 0, y: 0, z: gains.blue, z: 0), forKey: "inputBVector")
         return filter?.outputImage ?? image
     }
 
@@ -672,7 +671,6 @@ final class LumaEngine {
                          tuning: LensTuning,
                          skinProtect: Bool,
                          faceMask: MTLTexture?,
-                         faceProtect: Float,
                          kernels: Kernels?) -> CIImage {
         guard let kernels else {
             let curve = CIFilter(name: "CIToneCurve")
@@ -689,19 +687,17 @@ final class LumaEngine {
               let output = makeTexture(width: Int(extent.width), height: Int(extent.height)),
               let mask = faceMask ?? makeMapTexture([0], width: 1, height: 1) else { return image }
         do {
-            var exposure: Float = 1
-            var contrast = Float(look.contrast * tuning.contrast)
-            var shadowLift: Float
-            switch mode {
-            case .brightNight: shadowLift = 0.95
-            case .night, .nightPortrait, .astro: shadowLift = 0.55
-            default: shadowLift = look == .natural ? 0.6 : 0.25
-            }
-            var whitePoint: Float = 1
-            var skyLift: Float = mode == .brightNight ? 0.7 : 0.45
-            var foliageLift: Float = 0.3
-            var skin: Float = skinProtect ? 0.8 : 0
-            var face: Float = faceProtect
+            let parameters = PhotoTuning.toneMap(look: look, mode: mode,
+                                                 tuningContrast: tuning.contrast,
+                                                 skinProtect: skinProtect)
+            var exposure = parameters.exposure
+            var contrast = parameters.contrast
+            var shadowLift = parameters.shadowLift
+            var whitePoint = parameters.whitePoint
+            var skyLift = parameters.skyLift
+            var foliageLift = parameters.foliageLift
+            var skin = parameters.skinProtect
+            var face = parameters.faceProtect
             try dispatch(kernels.tonemap, width: output.width, height: output.height) { encoder in
                 encoder.setTexture(input, index: 0)
                 encoder.setTexture(output, index: 1)
@@ -729,9 +725,10 @@ final class LumaEngine {
                          kernels: Kernels?) -> CIImage {
         let clampedStrength = min(max(strength, 0), 1)
         guard clampedStrength > 0.03 else { return image }
-        let sigmaRange = NoiseModel.sigmaRange(iso: iso, strength: clampedStrength, readNoise: readNoise)
-        let radius = Int((1 + 2 * clampedStrength).rounded())
-        let sigmaSpace = Float(1.2 + 3.0 * clampedStrength)
+        let parameters = PhotoTuning.denoise(iso: iso, strength: clampedStrength, readNoise: readNoise)
+        let sigmaRange = parameters.sigmaRange
+        let radius = parameters.radius
+        let sigmaSpace = parameters.sigmaSpace
 
         guard let kernels else {
             let filter = CIFilter(name: "CINoiseReduction")
@@ -773,12 +770,12 @@ final class LumaEngine {
     private func addDetail(_ image: CIImage, amount: Double, kernels: Kernels?) -> CIImage {
         let extent = image.extent.integral
         guard extent.width > 8, extent.height > 8 else { return image }
-        let unit = max(extent.width, extent.height) / 4000
+        let detail = PhotoTuning.detail(amount: amount, width: Int(extent.width), height: Int(extent.height))
         let fine = image.clampedToExtent()
-            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: max(0.8, 1.2 * unit)])
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: CGFloat(detail.fineSigma)])
             .cropped(to: extent)
         let coarse = image.clampedToExtent()
-            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: max(3.0, 6.0 * unit)])
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: CGFloat(detail.coarseSigma)])
             .cropped(to: extent)
 
         guard let kernels else {
@@ -789,11 +786,11 @@ final class LumaEngine {
               let coarseTexture = render(coarse, extent: extent),
               let output = makeTexture(width: Int(extent.width), height: Int(extent.height)) else { return image }
         do {
-            let clamped = min(max(amount, 0), 1)
-            var detailAmount = Float(0.35 + 0.55 * clamped)
-            var micro: Float = 0.18 + 0.12 * Float(clamped)
-            var edge: Float = 0.012
-            var halo: Float = 1.6
+            var detailAmount = detail.amount
+            var micro = detail.micro
+            var edge = detail.edgeThreshold
+            var halo = detail.haloLimit
+            var overshoot = detail.overshoot
             try dispatch(kernels.detail, width: output.width, height: output.height) { encoder in
                 encoder.setTexture(input, index: 0)
                 encoder.setTexture(fineTexture, index: 1)
@@ -803,6 +800,7 @@ final class LumaEngine {
                 encoder.setBytes(&micro, length: MemoryLayout<Float>.size, index: 1)
                 encoder.setBytes(&edge, length: MemoryLayout<Float>.size, index: 2)
                 encoder.setBytes(&halo, length: MemoryLayout<Float>.size, index: 3)
+                encoder.setBytes(&overshoot, length: MemoryLayout<Float>.size, index: 4)
             }
             return CIImage(mtlTexture: output, options: [.colorSpace: linearSpace])?.cropped(to: extent) ?? image
         } catch {
@@ -814,7 +812,7 @@ final class LumaEngine {
         let extent = image.extent.integral
         guard let input = render(image, extent: extent),
               let output = makeTexture(width: Int(extent.width), height: Int(extent.height)) else { return image }
-        var strength: Float = 0.85
+        var strength = PhotoTuning.skinStrength
         do {
             try dispatch(kernels.skin, width: output.width, height: output.height) { encoder in
                 encoder.setTexture(input, index: 0)
