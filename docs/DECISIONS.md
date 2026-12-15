@@ -86,3 +86,29 @@ detail. The brief forbids face changes, and this stays on the right side of it.
 The gyro sample attached to each frame decides. Above 12 deg/s the frame is
 left out of the stack, and the photo note counts what was dropped. The
 reference frame is never dropped, so a merge always has a base.
+
+## D16 — The maths lives in a Foundation-only package
+
+White balance, the colour-matrix fold, the tone curve, the noise fit, the tile
+planner, the sharpness score and the exposure ladders are in files that import
+only Foundation. `Package.swift` builds them as `LumaMath` and the app target
+compiles the same files, so `swift test` checks the exact code the app runs.
+The alternative, surgery on the Xcode project to add a test target, was more
+likely to break the build than to prove it.
+
+## D17 — Measurement is opt-in, and it reports what it read
+
+The harness is one switch, off by default. When it is on, the engine records a
+timestamp and the process's resident memory at each stage boundary, the thermal
+state at the start and the end, and the frames the capture or the engine left
+out. It does not estimate, interpolate or invent a number. The figures are
+written to the photo note, to `metrics-log.json` and to the Compare log. Off by
+default because the file reads and extra samples cost time on every shot.
+
+## D18 — Trim the stack to the memory ceiling, and say so
+
+A decoded 12 MP frame is a 96 MB RGBA16 texture. Seven of them, plus the merge
+output, do not fit on a 4 GB phone. The engine now trims the stack to what the
+ceiling holds before it starts, keeps the reference frame, and writes the number
+skipped into the photo note and the metrics. A shorter honest stack beats a
+jetsam kill in the middle of a shot.

@@ -179,3 +179,53 @@ Status words: **kept** (in the build), **rejected** (not in the build),
   than the phone would take.
 - Result: arithmetic only, checked by reading.
 - Verdict: kept.
+
+## E19 — Measurement harness
+
+- Change: one off-by-default switch. At each stage boundary the engine records a
+  timestamp and the process's resident memory; it also records the thermal state
+  at the start and the end, the frames dropped and why. The numbers go into the
+  photo note, `metrics-log.json` (last 50 runs) and the Compare log.
+- Why: the next pass needs numbers from the owner's phone, not guesses. A stage
+  that is slow or a phone that is hot must be visible per shot.
+- Limit: memory is sampled at stage boundaries, so a spike inside a stage can be
+  missed; the peak is the largest real sample, not a guaranteed maximum.
+- Result: **unmeasured**. The harness has never run on a device.
+- Verdict: kept, off by default.
+
+## E20 — Maths tests that need no camera
+
+- Change: seven XCTest files over a Foundation-only `LumaMath` target: white
+  balance against known values, the DNG colour-matrix fold including a real D50
+  camera matrix, tone-curve monotonicity and endpoints, a noise fit against a
+  synthetic line, the tile planner for every size and frame count, a sharp
+  checkerboard against a smooth ramp, and every exposure ladder.
+- Why: nine hours of unbuilt code is a risk; the arithmetic can at least be
+  proven without a phone. CI runs `swift test` before it builds.
+- Result: **not run here** (no Swift toolchain in the workspace). The expected
+  values were recomputed in Python from the same formulas; CI is the first real
+  run.
+- Verdict: kept.
+
+## E21 — Flat field before orientation, and no unaligned frames
+
+- Change: the flat-field gain is applied in `ownDevelop` on the sensor-oriented
+  image, before the 90 degree turn; the old global flat step is gone. A frame
+  whose alignment confidence is too low is now left out with `continue` instead
+  of being counted as rejected and appended anyway.
+- Why: a gain map applied after a rotation corrects the wrong corners, and a
+  frame that was counted as dropped but still merged makes the photo note a lie.
+- Result: **unmeasured**, checked by reading the data flow.
+- Verdict: kept.
+
+## E22 — Memory trim before a stack
+
+- Change: after decoding, the engine computes how many full-size RGBA16 frames
+  and the merge output fit under its ceiling (a third of physical memory, at
+  least 384 MB), keeps the reference frame, and trims the rest. The number
+  skipped goes into the photo note and the metrics.
+- Why: a 7-frame 12 MP stack is 672 MB before the merge allocates anything, and
+  a 48 MP output alone is about 390 MB. Being killed mid-shot is worse than a
+  shorter stack.
+- Result: **unmeasured** on device; the arithmetic is in the note.
+- Verdict: kept.

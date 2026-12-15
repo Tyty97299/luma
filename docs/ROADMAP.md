@@ -42,11 +42,22 @@ manual run with `publish = true`.
 - [x] Night Portrait face mask (detection and tone only).
 - [x] Stated duration follows the real, thermally reduced frame count.
 - [x] Tile peak corrected for the two extra textures of a 6-7 frame mean.
+- [x] Compile audit of every `.swift` and `.metal` file, with every finding fixed
+      or stated as unverifiable (`docs/COMPILE-AUDIT.md`).
+- [x] XCTest maths suite (`Tests/LumaMathTests`): white balance, colour matrix,
+      tone curve, noise fit, tile planner, sharpness ranking, exposure ladders.
+- [x] On-device measurement harness: per-stage time and memory, thermal state,
+      dropped frames and reason; in the photo note, Compare log and
+      `metrics-log.json`; one switch, off by default.
+- [x] Correctness fixes: memory trim before a stack, flat field before
+      orientation, unaligned frames left out, GPU command-buffer errors surfaced,
+      bias map at full precision, peaking compares real neighbours.
 
 ## Next
 
-- [ ] Measure on the owner's iPhone: engine time per stage, peak memory, thermal
-      drift, and the A/B numbers against the Camera app.
+- [ ] Compile the app in CI, then install and run the maths tests on the runner.
+- [ ] First measured run on the owner's iPhone with the harness on: engine time
+      per stage, peak memory, thermal drift, dropped frames.
 - [ ] Tune the per-lens table from those numbers.
 - [ ] Decide on dual-camera capture after measuring the thermal cost.
 - [ ] Auto horizon from the gyro roll, then keystone from pitch and focal length.

@@ -29,6 +29,10 @@ tomorrow. CI publishes only on a tag or a manual run with `publish = true`.
 - Output is one HEIF, 16-bit-per-channel source, Display P3, quality 1.0. Never
   re-compressed twice. RAW mode writes the untouched DNG instead.
 - Keeps the RAW frames of the last six shots, so a look can be re-applied later.
+- Optional measurement harness: per-stage time, sampled resident memory, thermal
+  state at the start and the end, and dropped frames with the reason. The figures
+  go into the photo note, into the Compare log and into `metrics-log.json`.
+  Off by default; one switch in Settings.
 
 ## Modes
 
@@ -54,7 +58,8 @@ Each mode states its frame count, shutter and duration before it starts.
   saved photo.
 - Gallery with pinch zoom, the file's real EXIF, re-develop, share, delete.
 - Settings with the measured capability list, calibration, timelapse, and the
-  engine report (demosaic path, thermal state, shutter lag, preview buffer).
+  engine report (demosaic path, thermal state, shutter lag, preview buffer, last
+  measured engine run).
 - Compare: one Luma photo and one Camera photo, split slider, three measurements
   on equal pixels, and a saved tuning log.
 
@@ -66,18 +71,23 @@ Requires Xcode 26 and the iOS 26 SDK (Liquid Glass needs it; the deployment
 The icon is drawn, so the repository stays text-only:
 
 ```sh
+swift test                     # the engine maths, no simulator needed
 python3 Tools/make_icon.py
 xcodebuild -project Luma.xcodeproj -scheme Luma -configuration Release \
   -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 ```
 
+The app target and the SwiftPM `LumaMath` target compile the same Foundation-only
+files, so the tests cannot drift from the app.
+
 ## CI
 
 `.github/workflows/build-ipa.yml` is GlassData's workflow, adapted: it runs on
-`macos-26`, builds unsigned, checks the camera and photo library strings and the
-compiled `default.metallib` in the bundle, packs `Payload/Luma.app` into
-`Luma-unsigned.ipa`, and uploads it as an artifact. A release is created only on
-a tag push or a manual run with `publish = true`.
+`macos-26`, runs `swift test` on the pure maths, builds unsigned, checks the
+camera and photo library strings and the compiled `default.metallib` in the
+bundle, packs `Payload/Luma.app` into `Luma-unsigned.ipa`, and uploads it as an
+artifact. A release is created only on a tag push or a manual run with
+`publish = true`.
 
 ## Install
 
@@ -118,6 +128,11 @@ docs/            roadmap, engine notes, decisions
   wins in the very darkest scenes.
 - App Groups are unreliable on a free Apple ID. Luma keeps everything in its own
   container and needs no group.
+- **Build state:** the Swift and Metal in this repository have not been compiled
+  by the author. There was no Xcode, no Metal compiler and no phone in the
+  workspace. `docs/COMPILE-AUDIT.md` records what was checked by reading and what
+  could not be. The first real compile is CI's; the maths tests run there first.
 - Nothing in this build has been measured on a phone yet. The numbers the app
-  shows come from the device at runtime; the A/B log is how the engine gets
-  tuned once the owner installs it.
+  shows come from the device at runtime, and the measurement switch must be on
+  for the engine figures; the A/B log is how the engine gets tuned once the owner
+  installs it.
