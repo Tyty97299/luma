@@ -5,33 +5,76 @@ import Foundation
 enum ColorScience {
     // MARK: - White balance
 
-    /// Gains for a target light temperature, normalised on green.
-    /// Tanner Helland's approximation of the black-body curve.
-    static func whiteBalanceGains(kelvin: Double) -> (red: Double, green: Double, blue: Double) {
-        let temperature = max(1500, min(kelvin, 12000)) / 100
-        let red: Double
-        let green: Double
-        let blue: Double
-        if temperature <= 66 {
-            red = 255
-            green = 99.4708025861 * log(temperature) - 161.1195681661
-            blue = temperature <= 19 ? 0 : 138.5177312231 * log(temperature - 10) - 305.0447927307
-        } else {
-            red = 329.698727446 * pow(temperature - 60, -0.1332047592)
-            green = 288.1221695283 * pow(temperature - 60, -0.0755148492)
-            blue = 255
+    /// The temperature where the white balance gains are exactly (1, 1, 1).
+    static let referenceKelvin = 6500.0
+
+    /// CIE 1931 2-degree colour matching functions every 10 nm, 380 to 780 nm:
+    /// (x-bar, y-bar, z-bar). CIE 018:2019 Table 6, 10 nm subsample.
+    private static let cie1931: [(x: Double, y: Double, z: Double)] = [
+        (0.00137, 0.00004, 0.00645), (0.00424, 0.00012, 0.02005), (0.01431, 0.00040, 0.06785),
+        (0.04351, 0.00121, 0.20740), (0.13438, 0.00400, 0.64560), (0.28390, 0.01160, 1.38560),
+        (0.34828, 0.02300, 1.74706), (0.33620, 0.03800, 1.77211), (0.29080, 0.06000, 1.66920),
+        (0.19536, 0.09098, 1.28764), (0.09564, 0.13902, 0.81295), (0.03201, 0.20802, 0.46518),
+        (0.00490, 0.32300, 0.27200), (0.00930, 0.50300, 0.15820), (0.06327, 0.71000, 0.07825),
+        (0.16550, 0.86200, 0.04216), (0.29040, 0.95400, 0.02030), (0.43345, 0.99495, 0.00875),
+        (0.59450, 0.99500, 0.00390), (0.76210, 0.95200, 0.00210), (0.91630, 0.87000, 0.00165),
+        (1.02630, 0.75700, 0.00110), (1.06220, 0.63100, 0.00080), (1.00260, 0.50300, 0.00034),
+        (0.85445, 0.38100, 0.00019), (0.64240, 0.26500, 0.00005), (0.44790, 0.17500, 0.00002),
+        (0.28350, 0.10700, 0.00000), (0.16490, 0.06100, 0.00000), (0.08740, 0.03200, 0.00000),
+        (0.04677, 0.01700, 0.00000), (0.02270, 0.00821, 0.00000), (0.01136, 0.00410, 0.00000),
+        (0.00579, 0.00209, 0.00000), (0.00290, 0.00105, 0.00000), (0.00144, 0.00052, 0.00000),
+        (0.00069, 0.00025, 0.00000), (0.00033, 0.00012, 0.00000), (0.00017, 0.00006, 0.00000),
+        (0.00008, 0.00003, 0.00000), (0.00004, 0.00001, 0.00000)
+    ]
+
+    /// The colour of a blackbody at `kelvin`, as linear Display P3 (the
+    /// engine's working space), normalised on green.
+    ///
+    /// Planck's law integrated against the CIE 1931 2-degree observer every
+    /// 10 nm, then XYZ to linear Display P3. This replaces Tanner Helland's
+    /// rough RGB table, which left a neutral card 158/255 off at 3000 K.
+    static func blackbodyP3(_ kelvin: Double) -> (r: Double, g: Double, b: Double) {
+        let temperature = max(kelvin, 1)
+        let h = 6.62607015e-34
+        let c = 299792458.0
+        let kB = 1.380649e-23
+        var X = 0.0, Y = 0.0, Z = 0.0
+        for (index, cmf) in cie1931.enumerated() {
+            let wavelength = (380.0 + 10.0 * Double(index)) * 1e-9
+            let exponent = (h * c) / (wavelength * kB * temperature)
+            guard exponent < 700 else { continue }
+            let spectral = 1.0 / (pow(wavelength, 5) * (exp(exponent) - 1))
+            X += spectral * cmf.x
+            Y += spectral * cmf.y
+            Z += spectral * cmf.z
         }
-        let safeRed = max(red, 1)
-        let safeGreen = max(green, 1)
-        let safeBlue = max(blue, 1)
-        return (safeGreen / safeRed, 1, safeGreen / safeBlue)
+        let flat = xyzToP3.flatMap { $0 }.map { Float($0) }
+        let rgb = apply(flat, to: (X, Y, Z))
+        let green = max(rgb.1, 1e-9)
+        return (max(rgb.0, 1e-9) / green, 1, max(rgb.2, 1e-9) / green)
     }
 
-    /// Gains clamped to what the capture device reports it can apply.
+    /// Gains for a target light temperature, normalised on green and relative
+    /// to the 6500 K blackbody, which is exactly (1, 1, 1).
+    ///
+    /// A neutral card lit by a blackbody at `kelvin`, recorded relative to
+    /// 6500 K, becomes neutral after these gains. Clamped to 1500...12000 K.
+    static func whiteBalanceGains(kelvin: Double) -> (red: Double, green: Double, blue: Double) {
+        let reference = blackbodyP3(referenceKelvin)
+        let light = blackbodyP3(max(1500, min(kelvin, 12000)))
+        return (reference.r / light.r, 1, reference.b / light.b)
+    }
+
+    /// Gains clamped to what the capture device reports it can apply. The
+    /// device needs every gain at or above 1, so all three are divided by the
+    /// smallest one before the clamp.
     static func whiteBalanceGains(kelvin: Double, maxGain: Double) -> (red: Double, green: Double, blue: Double) {
         let gains = whiteBalanceGains(kelvin: max(1500, min(kelvin, 9000)))
+        let smallest = max(min(gains.red, min(gains.green, gains.blue)), 1e-9)
         let limit = max(maxGain, 1)
-        return (min(max(gains.red, 1), limit), 1, min(max(gains.blue, 1), limit))
+        return (min(max(gains.red / smallest, 1), limit),
+                min(max(gains.green / smallest, 1), limit),
+                min(max(gains.blue / smallest, 1), limit))
     }
 
     // MARK: - Camera native RGB to Display P3
