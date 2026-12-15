@@ -1,0 +1,121 @@
+name: Build unsigned IPA
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Luma.ipa
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+
+      - name: Draw the app icons
+        run: python3 Tools/make_icon.py
+
+      - name: Build for a generic iOS device without signing
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Luma.xcodeproj \
+            -scheme Luma \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION=1.0.0 \
+            CURRENT_PROJECT_VERSION=1 \
+            build 2>&1 | tee /tmp/xcodebuild.log
+
+      - name: Report build errors
+        if: failure()
+        run: |
+          set +e
+          LINES=$(grep -E "(error:|BUILD FAILED|does not contain|cannot be found)" /tmp/xcodebuild.log | head -30 | sed 's/%/%25/g')
+          if [ -z "$LINES" ]; then
+            LINES=$(tail -n 30 /tmp/xcodebuild.log | sed 's/%/%25/g')
+          fi
+          printf '%s\n' "$LINES" | while IFS= read -r line; do
+            echo "::error title=Build::$line"
+          done
+
+      - name: Package Payload into an unsigned IPA
+        id: package
+        run: |
+          set -euo pipefail
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -print -quit)
+          echo "App bundle: $APP_PATH"
+          test -n "$APP_PATH"
+          test -d "$APP_PATH"
+          test -f "$APP_PATH/Info.plist"
+          test -f "$APP_PATH/Luma"
+          # The camera and photo library strings must be in the shipped bundle.
+          /usr/libexec/PlistBuddy -c 'Print :NSCameraUsageDescription' "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :NSPhotoLibraryAddUsageDescription' "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :NSPhotoLibraryUsageDescription' "$APP_PATH/Info.plist"
+          # The Metal kernels must be compiled into the bundle.
+          test -f "$APP_PATH/default.metallib"
+          rm -rf Payload Luma-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          ditto -c -k --sequesterRsrc --keepParent Payload Luma-unsigned.ipa
+          SIZE=$(stat -f%z Luma-unsigned.ipa)
+          echo "IPA size in bytes: $SIZE"
+          test "$SIZE" -gt 100000
+          echo "ipa_bytes=$SIZE" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Luma-unsigned-ipa
+          path: Luma-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Upload the build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: /tmp/xcodebuild.log
+          if-no-files-found: ignore
+
+      - name: Attach the IPA to a release
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.0.0' }}
+          name: Luma 1.0.0 (unsigned)
+          body: |
+            Unsigned Luma build, made by GitHub Actions on a macOS runner.
+
+            Luma 1.0.0 is an iPhone camera with its own RAW development and
+            photo-processing engine. It captures Bayer DNG where the iPhone
+            offers it, aligns and merges its own exposure bracket or night
+            stack, then runs its own denoise, tone curve and detail stage, and
+            saves a 10-bit Display P3 HEIF. No network, no account, no ads.
+
+            Install with Sideloadly or AltStore using your own Apple ID. The app
+            is not signed by Apple, so it cannot go on the App Store, and it must
+            be re-signed every 7 days with a free Apple ID.
+          files: Luma-unsigned.ipa
+          make_latest: true
+          fail_on_unmatched_files: true
