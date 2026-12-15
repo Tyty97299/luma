@@ -46,7 +46,18 @@ jobs:
           LUMA_PICTURE_REPORT: ${{ github.workspace }}/picture-report.md
         run: |
           set -o pipefail
-          swift test 2>&1 | tee /tmp/swifttest.log || true
+          if ! swift test 2>&1 | tee /tmp/swifttest.log; then
+            # A crash (for example signal 5) exits non-zero; never hide it.
+            grep -E "error:|Fatal error|failed|signal" /tmp/swifttest.log | head -n 12 | sed 's/%/%25/g' | while IFS= read -r line; do
+              echo "::error title=Swift test::${line}"
+            done
+            echo "::error title=Tests::swift test failed or crashed"
+            exit 1
+          fi
+          if [ ! -f picture-report.md ]; then
+            echo "::error title=Tests::picture report was not written"
+            exit 1
+          fi
           if [ -f picture-report.md ]; then
             echo "::group::Picture check"
             cat picture-report.md
