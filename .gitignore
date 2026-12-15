@@ -1,0 +1,11 @@
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+*.ipa
+*.log
+# Drawn by Tools/make_icon.py so the repository stays text-only.
+Luma/Assets.xcassets/AppIcon.appiconset/AppIcon1024.png
+Luma/Assets.xcassets/AppIcon.appiconset/AppIcon1024-dark.png
+Luma/Assets.xcassets/AppIcon.appiconset/AppIcon1024-tinted.png
