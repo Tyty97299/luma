@@ -1,6 +1,5 @@
 import XCTest
 import Foundation
-import simd
 @testable import LumaMath
 
 /// The picture properties that need no GPU: white balance leaves a
