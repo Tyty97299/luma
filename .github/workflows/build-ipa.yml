@@ -42,14 +42,31 @@ jobs:
           xcodebuild -showsdks
 
       - name: Check the engine maths
+        env:
+          LUMA_PICTURE_REPORT: ${{ github.workspace }}/picture-report.md
         run: |
           set -o pipefail
           swift test 2>&1 | tee /tmp/swifttest.log
-          # A run with zero test cases is a failure, not a pass.
-          if ! grep -Eq "Executed [1-9][0-9]* tests, with 0 failures" /tmp/swifttest.log; then
+          if [ -f picture-report.md ]; then
+            echo "::group::Picture check"
+            cat picture-report.md
+            echo "::endgroup::"
+          fi
+          # A run with zero test cases is a failure, not a pass. Cases skipped
+          # because the runner has no Metal device are allowed; the report says so.
+          if ! grep -Eq "Executed [1-9][0-9]* tests, with (0 failures|[0-9]+ tests skipped and 0 failures)" /tmp/swifttest.log; then
             echo "::error title=Tests::swift test ran no tests or not all passed"
             exit 1
           fi
+
+      - name: Upload the picture report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: picture-report
+          path: picture-report.md
+          if-no-files-found: warn
+          retention-days: 90
 
       - name: Draw the app icons
         run: python3 Tools/make_icon.py
@@ -100,6 +117,10 @@ jobs:
               echo '```'
               grep -E 'warning:|error:' /tmp/xcodebuild.log | sed 's|/Users/runner/work/luma/luma/||' | sort -u | head -n 60 || true
               echo '```'
+            fi
+            if [ -f picture-report.md ]; then
+              echo ""
+              cat picture-report.md
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           # Annotations are readable from the API, so the warnings are not lost

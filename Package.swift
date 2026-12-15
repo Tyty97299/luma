@@ -29,6 +29,14 @@ let package = Package(
             name: "LumaMathTests",
             dependencies: ["LumaMath"],
             path: "Tests/LumaMathTests"
+        ),
+        // The picture check: synthetic frames through the real engine maths.
+        // The CPU tests run everywhere; the kernel tests need Metal and skip
+        // cleanly without it (see Tests/LumaPictureTests).
+        .testTarget(
+            name: "LumaPictureTests",
+            dependencies: ["LumaMath"],
+            path: "Tests/LumaPictureTests"
         )
     ]
 )
