@@ -28,6 +28,7 @@ the row says otherwise. No physical iPhone run is in this record.
 | 10 | 49575616682 | `3739272` | Simulator green after docs commit: 3 tests pass, 14 screenshots; build 49575616635 green. |
 | 10 | 49580860685 | `52586ea` | Simulator attempts 1 to 3 cancelled while queued (~15 min each), no step ran; not passes and not test failures. |
 | 10 | 49580860648 (build) | `52586ea` | Final build green: 0 Luma warnings (1 tooling notice); unsigned IPA. |
+| 10 | 49590149019 | `712dc84` | Final simulator green after audit fixes: 3 tests pass, 14 screenshots (main 142.851 s, camera denied 21.514 s, photos denied 55.730 s); all 14 viewed. |
 
 Linux Swift 6.0.3 also ran `swift test`: 88 cases (83 maths + 3 CPU + 2 pure
 alignment), 0 failures. ImageIO, CoreImage and Metal tests do not exist there.
@@ -117,7 +118,7 @@ fine/coarse sigmas) and `skinStrength`; both `LumaEngine` and the bench call it.
 - **Flat field** (0.18 grey, vignette `1 - 0.45 r^2`; uncorrected 0.0998–0.1800,
   spread 44.5%): after real `luma_flat_field` with 1/vignette gain, 0.1798–0.1801,
   spread **0.14%**, worst deviation 0.0002 (0.05/255), colour cast 0.00000.
-  Constant colour gain (1.05, 1.00, 0.95): centre (0.1890, 0.1801, 0.1710)
+  Constant colour gain (1.05, 1.00, 0.95): centre (0.1890, 10.1801, 0.1710)
   against expected (0.1890, 0.1800, 0.1710). Limit: one luminance gain per pixel
   times a constant colour gain; per-channel colour vignette is not corrected.
 - **Skin** (`luma_skin` at 0.85): hue held (light −0.06°, medium +0.04°, deep
@@ -348,7 +349,7 @@ decoded them. Survived in final run:
 - **Gallery detail pan:** drag pans zoomed photo by `80 * (scale - 1)` points,
   reset on double tap/zoom out; compiled, not viewed before pass 10.
 
-## Pass 10: simulator UI proof (runs 49566235991 and 49575616682)
+## Pass 10: simulator UI proof (runs 49566235991, 49575616682, 49590149019)
 
 Simulator: iPhone 17e, iOS 26.5, arm64, macOS 26, Xcode 26.6. Tests tap by
 accessibility identifier or label only; `assertControl` fails if an element is
@@ -360,32 +361,39 @@ outside the window frame or not hittable.
 | `testCameraDenied` | system alert deny, permission card, camera-denied screen | passed 29.059 s |
 | `testPhotosDenied` | camera allowed, photos deny, Settings Permissions panel | passed 69.702 s |
 
-Run 49575616682 (docs commit `3739272`) passed the same three tests and
-exported all 14 screenshots. Simulator reruns on `98a6198` (49571555486) and on
-`52586ea` (49580860685, attempts 1 to 3) were cancelled while queued after
-about 15 minutes each; no step ran, so they neither passed nor failed a test.
-The last four steps on `52586ea` were never viewed in a simulator.
+Run 49590149019 (commit `712dc84`, with the audit fixes) passed the same three
+tests in 142.851 s, 21.514 s and 55.730 s and exported all 14 screenshots.
+Earlier, run 49575616682 (docs commit `3739272`) also passed the same three
+tests and exported all 14 screenshots. Simulator reruns on `98a6198`
+(49571555486) and on `52586ea` (49580860685, attempts 1 to 3) were cancelled
+while queued after about 15 minutes each; no step ran, so they neither passed
+nor failed a test. The first build attempt on `712dc84` (49590149147 attempt 1)
+was also cancelled in the queue.
 
-- **Screenshots:** 14 of 14 exported in runs 49566235991 and 49575616682:
-  `00-cold-launch`,
+- **Screenshots:** 14 of 14 exported in runs 49566235991, 49575616682 and
+  49590149019: `00-cold-launch`,
   `01-launch`, `02-settings`, `03-settings-calibration`,
   `03b-settings-permissions`, `04-calibration`, `05-calibration-empty`,
   `06-compare`, `07-compare-empty`, `08-gallery-empty`,
   `09-camera-denied-card`, `10-camera-denied-empty`,
   `11-photos-denied-card`, `12-photos-denied-settings`. All 14 were viewed from
-  run 49566235991.
+  run 49566235991 and viewed again from run 49590149019.
 - **Warnings:** pass 10's `CameraPreviewReference.devicePoint` added 3 Luma
   concurrency warnings (build run 49566235703: 4 warning lines including 1
   AppIntents tooling notice). Fixed with `@MainActor` in `98a6198`; builds
   49571555527, 49575616635 and 49580860648 have 0 Luma warning lines (1
-  tooling notice).
+  tooling notice). The simulator build log of run 49590149019 has 0 Swift
+  warnings (12 AppIcon asset notices because the IPA job draws the icons, and
+  2 AppIntents notices).
 - **Audit fixes (`c588278`, `52586ea`):** `scenePhase == .active` refreshes true
   permissions and restarts the camera when allowed; permission card is modal
   with a dim hit-blocking scrim; grid overlay gated on camera access; 44-point
   hit areas on mode rail, overlay/timer chips, lens chips, Photo/Pro switch and
-  Pro Auto button. Compiled in build run 49580860648 with 0 Luma warnings;
-  not viewed in a simulator or on a phone, and returning from Settings and
-  blocked background taps are not exercised by the UI tests.
+  Pro Auto button. Viewed in simulator run 49590149019: the scrim dims the
+  chrome in 00, 09 and 11 with no orange bleed; the 01 chrome layout and pill
+  sizes are unchanged with 44-point hit areas; camera-denied empty 10 has no
+  grid overlay. Returning from Settings and blocked background taps are not
+  exercised by the UI tests or on a phone.
 - **Contrast:** primary buttons use dark text `#1A0D05` on orange; the selected
   glass segment uses dark text on white; HDR/Night toggles show off when the
   device cannot support them. Judged by eye; no pixel contrast measurement.
