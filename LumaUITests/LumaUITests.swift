@@ -3,25 +3,55 @@ import XCTest
 /// Simulator UI proof: launch, reach every screen without a camera, and prove
 /// that the permission and empty states each show a way forward.
 final class LumaUITests: XCTestCase {
-    private var app: XCUIApplication!
+    @MainActor private var app: XCUIApplication!
 
     override func setUpWithError() throws {
         continueAfterFailure = false
-        app = XCUIApplication()
     }
 
     // MARK: - Screens reachable with permissions granted
 
+    @MainActor
     func testMainScreens() throws {
+        app = XCUIApplication()
         app.launch()
 
         let settingsButton = app.buttons["Settings"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 12), "Launch screen did not appear: Settings button missing")
         XCTAssertEqual(app.state, .runningForeground, "App is not in the foreground after launch")
-        XCTAssertFalse(app.staticTexts["permissions-title"].exists, "Permission card appeared even though both permissions were granted")
+
+        // Camera should already be allowed. Photos may still be "Not asked yet"
+        // on the simulator; drive the real prompt here so the main pass has both.
+        if app.staticTexts["permissions-title"].waitForExistence(timeout: 2) {
+            let cameraStatus = app.staticTexts["permission-camera-status"]
+            let photosStatus = app.staticTexts["permission-photos-status"]
+            assertOnScreen(cameraStatus, "Card: Camera status")
+            XCTAssertEqual(cameraStatus.label, "Allowed", "Camera should be Allowed for the main screen pass")
+            assertOnScreen(photosStatus, "Card: Photos status")
+            if photosStatus.label == "Not asked yet" {
+                let allow = app.buttons["permission-photos-action"]
+                assertControl(allow, "Card: Photos Allow button")
+                XCTAssertEqual(allow.label, "Allow", "Photos row should offer Allow when not asked")
+                allow.tap()
+                XCTAssertTrue(tapSystemAlertButton(["Allow Full Access", "Allow All Photos", "Allow Access to All Photos", "Allow", "OK"], timeout: 10),
+                              "Photos permission alert did not appear")
+                let allowed = NSPredicate(format: "label IN {'Allowed', 'Limited'}")
+                expectation(for: allowed, evaluatedWith: photosStatus)
+                waitForExpectations(timeout: 10)
+            }
+            let dismiss = app.buttons["permissions-dismiss"]
+            assertControl(dismiss, "Card: Start shooting button")
+            XCTAssertEqual(dismiss.label, "Start shooting", "Primary button should let a camera-allowed user continue")
+            dismiss.tap()
+            let gone = NSPredicate(format: "exists == false")
+            expectation(for: gone, evaluatedWith: app.staticTexts["permissions-title"])
+            waitForExpectations(timeout: 8)
+        }
+
+        assertControl(settingsButton, "Launch: Settings button")
+        XCTAssertFalse(app.staticTexts["permissions-title"].exists, "Permission card still covers the camera screen")
 
         let galleryButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Gallery,'")).firstMatch
-        assertControl(settingsButton, "Launch: Settings button")
         assertControl(galleryButton, "Launch: Gallery button")
         assertControl(app.buttons["Take photo"], "Launch: Take photo button")
         takeScreenshot("01-launch")
@@ -106,12 +136,19 @@ final class LumaUITests: XCTestCase {
 
     // MARK: - Permission states
 
-    /// Run with camera denied and photos granted (simctl privacy revoke camera).
+    /// Run with camera reset to "not asked" and photos allowed; the test denies camera.
+    @MainActor
     func testCameraDenied() throws {
+        app = XCUIApplication()
         app.launch()
 
+        if !app.staticTexts["permissions-title"].waitForExistence(timeout: 2) {
+            // RootView is waiting on the system camera prompt: deny it.
+            XCTAssertTrue(tapSystemAlertButton(["Don't Allow", "Don’t Allow", "Not Now", "OK"], timeout: 10),
+                          "Camera permission alert did not appear, so camera could not be denied")
+        }
         let title = app.staticTexts["permissions-title"]
-        XCTAssertTrue(title.waitForExistence(timeout: 12), "Camera-denied permission card did not appear")
+        XCTAssertTrue(title.waitForExistence(timeout: 10), "Camera-denied permission card did not appear")
         XCTAssertEqual(app.state, .runningForeground)
 
         let cameraStatus = app.staticTexts["permission-camera-status"]
@@ -137,23 +174,43 @@ final class LumaUITests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
-    /// Run with camera granted and photos denied (simctl privacy revoke photos).
+    /// Run with camera allowed and photos reset to "not asked"; the test denies photos.
+    @MainActor
     func testPhotosDenied() throws {
+        app = XCUIApplication()
         app.launch()
 
+        if !app.staticTexts["permissions-title"].waitForExistence(timeout: 3) {
+            // If the camera prompt is up, allow it so the card can appear.
+            _ = tapSystemAlertButton(["Allow"], timeout: 6)
+        }
         let title = app.staticTexts["permissions-title"]
-        XCTAssertTrue(title.waitForExistence(timeout: 12), "Photos-denied permission card did not appear on launch")
+        XCTAssertTrue(title.waitForExistence(timeout: 10), "Photos permission card did not appear on launch")
         XCTAssertEqual(app.state, .runningForeground)
 
         let cameraStatus = app.staticTexts["permission-camera-status"]
         let photosStatus = app.staticTexts["permission-photos-status"]
-        let photosAction = app.buttons["permission-photos-action"]
-        let dismiss = app.buttons["permissions-dismiss"]
         assertOnScreen(photosStatus, "Card: Photos status")
-        XCTAssertEqual(photosStatus.label, "Denied", "Photos status is not Denied")
+        assertOnScreen(cameraStatus, "Card: Camera status")
         XCTAssertEqual(cameraStatus.label, "Allowed", "Camera status should be Allowed")
+
+        if photosStatus.label == "Not asked yet" {
+            let allow = app.buttons["permission-photos-action"]
+            assertControl(allow, "Card: Photos Allow button")
+            XCTAssertEqual(allow.label, "Allow", "Photos row should offer Allow when not asked")
+            allow.tap()
+            XCTAssertTrue(tapSystemAlertButton(["Don't Allow", "Don’t Allow"], timeout: 10),
+                          "Photos permission alert did not appear, so photos could not be denied")
+            let denied = NSPredicate(format: "label == 'Denied'")
+            expectation(for: denied, evaluatedWith: photosStatus)
+            waitForExpectations(timeout: 10)
+        }
+        XCTAssertEqual(photosStatus.label, "Denied", "Photos status is not Denied")
+
+        let photosAction = app.buttons["permission-photos-action"]
         assertControl(photosAction, "Card: Photos Settings button")
         XCTAssertEqual(photosAction.label, "Settings", "Photos row does not offer Open Settings")
+        let dismiss = app.buttons["permissions-dismiss"]
         assertControl(dismiss, "Card: Start shooting button")
         XCTAssertEqual(dismiss.label, "Start shooting", "Primary button should let a camera-allowed user continue")
         takeScreenshot("11-photos-denied-card")
@@ -179,6 +236,7 @@ final class LumaUITests: XCTestCase {
 
     // MARK: - Helpers
 
+    @MainActor
     private func takeScreenshot(_ name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
@@ -186,15 +244,18 @@ final class LumaUITests: XCTestCase {
         add(attachment)
     }
 
+    @MainActor
     private func windowFrame() -> CGRect {
         return app.windows.firstMatch.frame
     }
 
+    @MainActor
     private func isInsideWindow(_ frame: CGRect) -> Bool {
         guard frame.width > 0, frame.height > 0 else { return false }
         return windowFrame().insetBy(dx: -2, dy: -2).contains(frame)
     }
 
+    @MainActor
     private func assertOnScreen(_ element: XCUIElement, _ name: String,
                                 file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(element.waitForExistence(timeout: 8), "\(name) did not appear", file: file, line: line)
@@ -203,6 +264,7 @@ final class LumaUITests: XCTestCase {
                       file: file, line: line)
     }
 
+    @MainActor
     private func assertControl(_ element: XCUIElement, _ name: String,
                                file: StaticString = #filePath, line: UInt = #line) {
         assertOnScreen(element, name, file: file, line: line)
@@ -210,10 +272,29 @@ final class LumaUITests: XCTestCase {
     }
 
     /// Swipe up inside the active sheet until the element is inside the window.
+    @MainActor
     private func reveal(_ element: XCUIElement, maxSwipes: Int = 12) {
         for _ in 0..<maxSwipes {
             if element.exists && isInsideWindow(element.frame) { return }
             app.swipeUp()
         }
+    }
+
+    /// Tap a button on a system permission alert (SpringBoard or in-app).
+    @MainActor
+    private func tapSystemAlertButton(_ labels: [String], timeout: TimeInterval) -> Bool {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            for label in labels {
+                let candidates = [springboard.buttons[label], app.buttons[label]]
+                for button in candidates where button.exists && button.isHittable {
+                    button.tap()
+                    return true
+                }
+            }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        return false
     }
 }
