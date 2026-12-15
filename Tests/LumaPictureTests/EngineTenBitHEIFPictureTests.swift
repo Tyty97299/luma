@@ -133,8 +133,9 @@ final class EngineTenBitHEIFPictureTests: XCTestCase {
         }
         let properties = dict(CGImageSourceCopyPropertiesAtIndex(source, 0, nil))
         let fileDepth = number(properties[kCGImagePropertyDepth as String]) ?? -1
-        let fileBitsPerComponent = number(properties[kCGImagePropertyBitsPerComponent as String]) ?? -1
-        let fileBitsPerPixel = number(properties[kCGImagePropertyBitsPerPixel as String]) ?? -1
+        let fileBitsPerComponent = number(properties[kCGImagePropertyBitsPerSample as String]) ?? -1
+        let samplesPerPixel = number(properties[kCGImagePropertySamplesPerPixel as String]) ?? -1
+        let fileBitsPerPixel = fileBitsPerComponent >= 0 && samplesPerPixel >= 0 ? fileBitsPerComponent * samplesPerPixel : -1
         let fileOrientation = Int(number(properties[kCGImagePropertyOrientation as String]) ?? 1)
         let fileProfile = (properties[kCGImagePropertyProfileName as String] as? String) ?? "nil"
         let fileColorModel = (properties[kCGImagePropertyColorModel as String] as? String) ?? "nil"
@@ -175,7 +176,7 @@ final class EngineTenBitHEIFPictureTests: XCTestCase {
             "| field | engine output / promise | read back from HEIF | survived |",
             "| --- | --- | --- | --- |",
             "| engine image | \(engineImage.width) x \(engineImage.height), \(engineImage.bitsPerComponent) bits/component, \(engineImage.bitsPerPixel) bits/pixel, \(colorSpaceName(engineImage)) | \(decoded.width) x \(decoded.height), \(decodedBits) bits/component, \(decodedPixelBits) bits/pixel, \(decodedSpaceName) | dims: \(decoded.width == width && decoded.height == height ? "yes" : "no") |",
-            String(format: "| file depth | 10-bit claim (engine CGImage is 16-bit RGBA) | depth %.0f, bits/component %.0f, bits/pixel %.0f | %@ |", fileDepth, fileBitsPerComponent, fileBitsPerPixel, tenBitSurvived ? "10-bit kept" : "dropped to 8-bit"),
+            String(format: "| file depth | 10-bit claim (engine CGImage is 16-bit RGBA) | depth %.0f, bits/sample %.0f, samples/pixel %.0f, bits/pixel %.0f | %@ |", fileDepth, fileBitsPerComponent, samplesPerPixel, fileBitsPerPixel, tenBitSurvived ? "10-bit kept" : "dropped to 8-bit"),
             "| colour space | Display P3 | profile \(fileProfile), decoded \(decodedSpaceName), model \(fileColorModel) | \(profileSurvived ? "yes" : "no") |",
             "| orientation | 1 (upright pixels) | \(fileOrientation) | \(fileOrientation == 1 ? "yes" : "no") |",
             "| file size | - | \(fileBytes) bytes | - |",
