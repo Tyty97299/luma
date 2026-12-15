@@ -6,11 +6,6 @@ using namespace metal;
 
 constexpr sampler lumaLinear(coord::normalized, filter::linear, address::clamp_to_edge);
 
-static inline float3 srgb_encode(float3 c) {
-    c = max(c, float3(0.0f));
-    return pow(c, float3(1.0f / 2.2f));
-}
-
 static inline float luma_of(float3 c) {
     return dot(c, float3(0.2126f, 0.7152f, 0.0722f));
 }
