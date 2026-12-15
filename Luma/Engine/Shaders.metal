@@ -97,38 +97,19 @@ kernel void luma_demosaic(texture2d<uint, access::read> raw [[texture(0)]],
     if (color == 0 || color == 2) {
         // Red or blue site: green from both axes, edge-directed; the opposite
         // colour from the four diagonal colour differences (other - green).
-        // A gradient step makes one or two diagonals cross the edge and carry
-        // a fringe; dropping the lowest and highest difference keeps the
-        // middle pair, so a neutral edge stays neutral (trimmed colour gradient).
         float green = GREEN_AT(0, 0);
-        float d0 = RAW_AT(-1, -1) - GREEN_AT(-1, -1);
-        float d1 = RAW_AT(1, -1) - GREEN_AT(1, -1);
-        float d2 = RAW_AT(-1, 1) - GREEN_AT(-1, 1);
-        float d3 = RAW_AT(1, 1) - GREEN_AT(1, 1);
-        float dLo = min(min(d0, d1), min(d2, d3));
-        float dHi = max(max(d0, d1), max(d2, d3));
-        float opposite = green + 0.5f * (d0 + d1 + d2 + d3 - dLo - dHi);
+        float opposite = (RAW_AT(-1, -1) - GREEN_AT(-1, -1))
+                       + (RAW_AT(1, -1) - GREEN_AT(1, -1))
+                       + (RAW_AT(-1, 1) - GREEN_AT(-1, 1))
+                       + (RAW_AT(1, 1) - GREEN_AT(1, 1));
+        opposite = green + 0.25f * opposite;
         rgb = color == 0 ? float3(center, green, opposite) : float3(opposite, green, center);
     } else {
         // Green site: one colour lies left/right, the other up/down. Each is
-        // the centre green plus the colour difference at those neighbours,
-        // weighted by how close each neighbour green is to the centre green.
-        // A neighbour on the far side of an edge gets little weight, which
-        // stops a neutral edge from picking up colour; flat areas and smooth
-        // gradients keep an even two-neighbour average.
+        // the centre green plus the mean colour difference at those neighbours.
         bool redHorizontal = luma_color_at(x + 1, y, cfa) == 0;
-        float gL = GREEN_AT(-1, 0), gR = GREEN_AT(1, 0);
-        float gU = GREEN_AT(0, -1), gD = GREEN_AT(0, 1);
-        float wL = 1.0f / (fabs(gL - center) + 0.01f);
-        float wR = 1.0f / (fabs(gR - center) + 0.01f);
-        float wU = 1.0f / (fabs(gU - center) + 0.01f);
-        float wD = 1.0f / (fabs(gD - center) + 0.01f);
-        float cL = RAW_AT(-1, 0) - gL;
-        float cR = RAW_AT(1, 0) - gR;
-        float cU = RAW_AT(0, -1) - gU;
-        float cD = RAW_AT(0, 1) - gD;
-        float horizontal = center + (cL * wL + cR * wR) / (wL + wR);
-        float vertical = center + (cU * wU + cD * wD) / (wU + wD);
+        float horizontal = center + 0.5f * ((RAW_AT(-1, 0) - GREEN_AT(-1, 0)) + (RAW_AT(1, 0) - GREEN_AT(1, 0)));
+        float vertical = center + 0.5f * ((RAW_AT(0, -1) - GREEN_AT(0, -1)) + (RAW_AT(0, 1) - GREEN_AT(0, 1)));
         rgb = redHorizontal ? float3(horizontal, center, vertical) : float3(vertical, center, horizontal);
     }
 
