@@ -86,9 +86,9 @@ manual run with `publish = true`.
       that picks the unclipped frame with the finest quantisation; white
       balance gains come from Planck's law and the CIE 1931 2° observer
       (ColorScience.blackbodyP3), with 6500 K exactly neutral; `applyLook` runs
-      through a gamut-fitting 32-cube CIColorCube; all five stages are
-      measured through the real kernels and CoreImage and guarded with
-      assertions.
+      through a gamut-fitting 32-cube CIColorCube; Bright Night's ladder is a
+      real -2/0/+2 EV shutter bracket; all five stages are measured through the
+      real kernels and CoreImage and guarded with assertions.
 
 ## What the picture check measured in pass 5 (run 49451141335)
 
@@ -101,8 +101,9 @@ detail kept 99.6%; dark ramp black 0.0250 (Standard), 0.1086 (Natural), 0.0950
 ## What the picture check measured in pass 6 (run 49463107205, Apple Paravirtual device)
 
 12 picture test cases ran (9 GPU kernel tests, 3 CPU picture tests) plus the
-71-test maths suite: 83 tests, 0 failures, zero Swift warnings. All numbers
-below come from that run.
+68-test maths suite: 80 tests, 0 failures, zero Swift warnings. All numbers
+below come from that run. (Corrected in pass 7: the earlier pass 6 text read
+71 + 12 = 83; commit 7580cda has 68 maths and 12 picture test functions.)
 
 ### 1. Black lift: before -> after (real `luma_tonemap`, 64-step dark ramp 0.000 to 0.020)
 
@@ -216,13 +217,21 @@ no longer keeps its own copy of any of these numbers.
   horizon rotation; the engine's `CIGaussianBlur` layers (same sigmas, other
   code) and the phone GPU (the bench ran on Apple Paravirtual device).
 
-## What the picture check measured in pass 7 (run 49473707062, Apple Paravirtual device)
+## What the picture check measured in pass 7 (run 49476726046, Apple Paravirtual device)
 
 88 tests ran (71 maths, 17 picture: 3 CPU, 14 Metal), 0 failures, zero Swift
-compiler warnings. All numbers below come from that run on commit `9d23696`
-(the run that built the app and IPA). The before numbers come from the
-baseline run 49470838779 on commit `21acb1f`. Guards are now assertions, so a
-regression fails CI.
+compiler warnings. All numbers below come from that final run on commit
+`fca0926` (the run that built the app and IPA; the first green run 49473707062
+on `9d23696` gave the same demosaic, fusion, lighten and CoreImage numbers, and
+the docs run 49474910472 was green). The before numbers come from the baseline
+run 49470838779 on commit `21acb1f`. Guards are now assertions, so a regression
+fails CI.
+
+Audit follow-ups in this pass: the Bright Night ladder is now a real −2/0/+2 EV
+shutter bracket (`b34ef79`; before, all three frames had the same exposure and
+the engine would read gains 1/1/1); the demosaic grey-ramp bounds are asserted,
+not only printed; the bench reports the 4.0 linear ceiling (+2.00 stops) and
+checks the seven-frame equal-gain lighten branch used by Long Exposure.
 
 ### 1. Demosaic (`luma_demosaic`, synthetic RGGB, 16-bit raw, identity WB/matrix)
 
@@ -276,6 +285,7 @@ normalised radiance. Tuning in `PhotoTuning.bracket()`.
 | metric | fuse before | **fuse after** | lighten before | **lighten after** |
 | --- | --- | --- | --- | --- |
 | highlight 1.6 → linear (stops above base clip) | 1.000 (+0.00) | **1.600 (+0.68)** | 1.000 (+0.00) | **1.600 (+0.68)** |
+| ceiling: scene 4.0 all clipped → linear (stops) | not measured | **4.000 (+2.00)** | not measured | **4.000 (+2.00)** |
 | scene 0.5 → output | 0.500 | 0.500 | 1.000 | **0.500** |
 | dark 0.0005 error vs truth | +96% | **+9%** | +291% | **−2%** |
 | dark ramp nonzero (12 steps, base 7/12) | 7/12 | **12/12** | 12/12 | 12/12 |
@@ -284,10 +294,14 @@ normalised radiance. Tuning in `PhotoTuning.bracket()`.
 | 7-stop gradient display error mean / max | 2.23 / 18.90 lv | **0.05 / 0.22 lv** | 52.59 / 93.96 lv | **0.03 / 0.13 lv** |
 | smooth gradient seam (max excess step) | +0.65 lv | **+0.35 lv** | +1.11 lv | **+0.17 lv** |
 | frame seam (flat 1.6 next to ±20% texture) | −16.28 lv | **−0.02 lv** | +2.16 lv | **−0.02 lv** |
+| equal-gain lighten, 7 frames (pixel-wise max) | not measured | — | not measured | **worst error 0.0002** |
 
-Limit of this proof: three synthetic frames, no motion, no alignment error,
-10-bit quantisation, gains from synthetic shutter/ISO; no real bracket, no
-14-bit linear, no >3-frame fusion, lighten on three frames not seven.
+Gains in the bench come from the app's own `CaptureMode.brightNight.steps`
+ladder, now a real shutter bracket (dark, base, bright at ×1/4, ×1, ×4 shutter,
+equal ISO, bright ≤ 0.2 s) pinned by `BracketTests`. Limit of this proof:
+three synthetic frames, no motion, no alignment error, 10-bit quantisation; no
+real bracket captured on a phone, no 14-bit linear, no >3-frame fusion. The
+equal-gain seven-frame lighten branch is measured on synthetic frames only.
 
 ### 3. White balance through CoreImage (`CIColorMatrix`)
 
@@ -332,7 +346,8 @@ is read at the patch centre.
 
 - Real iPhone: DNG layout, colour matrix, black/white levels, sensor colour
   gains, real RAW demosaic, real bracketed captures with real shutter/ISO and
-  14-bit linear frames, 4+ frame fusion, 7-frame lighten with motion, frame
+  14-bit linear frames, 4+ frame fusion, 7-frame lighten with motion, the
+  Bright Night ladder's custom exposure and EXIF round-trip on hardware, frame
   alignment and its error, real lens calibration and per-channel colour
   vignette, faces in a photograph, real photo for horizon and look, the app's
   own `makeComputePipelineState`, HEIF encode and EXIF, kernel speed, thermal
@@ -344,7 +359,8 @@ is read at the patch centre.
 
 - [ ] First measured run on the owner's iPhone with the harness on: engine time
       per stage, peak memory, thermal drift, dropped frames, and whether the
-      straightened photo is level.
+      straightened photo is level. Include one Bright Night bracket to confirm
+      the ladder's exposures and EXIF gains reach the engine on hardware.
 - [ ] Tune the per-lens table from the measured numbers.
 - [ ] Decide on dual-camera capture after measuring the thermal cost.
 - [ ] Auto keystone from pitch and focal length, after the horizon is seen on a
