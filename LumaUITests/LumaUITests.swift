@@ -46,10 +46,9 @@ final class LumaUITests: XCTestCase {
 
         // Settings
         settingsButton.tap()
-        let settingsDone = app.navigationBars["Settings"].buttons["Done"]
-        XCTAssertTrue(settingsDone.waitForExistence(timeout: 8), "Settings screen did not appear")
+        XCTAssertTrue(app.staticTexts["Look"].waitForExistence(timeout: 8), "Settings screen did not appear")
+        let settingsDone = app.buttons["Done"].firstMatch
         assertControl(settingsDone, "Settings: Done")
-        XCTAssertTrue(app.staticTexts["Look"].exists, "Settings content missing (Look panel)")
         takeScreenshot("02-settings")
 
         // Calibration, reached from Settings
@@ -59,8 +58,8 @@ final class LumaUITests: XCTestCase {
         takeScreenshot("03-settings-calibration")
 
         openCalibration.tap()
-        let calibrationDone = app.navigationBars["Calibration"].buttons["Done"]
-        XCTAssertTrue(calibrationDone.waitForExistence(timeout: 8), "Calibration screen did not appear")
+        XCTAssertTrue(app.staticTexts["Why this helps"].waitForExistence(timeout: 8), "Calibration screen did not appear")
+        let calibrationDone = app.buttons["Done"].firstMatch
         assertControl(calibrationDone, "Calibration: Done")
         takeScreenshot("04-calibration")
 
@@ -86,8 +85,8 @@ final class LumaUITests: XCTestCase {
         reveal(openCompare)
         assertControl(openCompare, "Settings: Open Compare button")
         openCompare.tap()
-        let compareDone = app.navigationBars["Compare"].buttons["Done"]
-        XCTAssertTrue(compareDone.waitForExistence(timeout: 8), "Compare screen did not appear")
+        XCTAssertTrue(app.staticTexts["How to read this"].waitForExistence(timeout: 8), "Compare screen did not appear")
+        let compareDone = app.buttons["Done"].firstMatch
         assertControl(compareDone, "Compare: Done")
         assertControl(app.buttons["Choose a photo"], "Compare: Choose a photo")
         takeScreenshot("06-compare")
@@ -102,7 +101,7 @@ final class LumaUITests: XCTestCase {
 
         compareDone.tap()
         XCTAssertTrue(openCompare.waitForExistence(timeout: 8), "Did not return to Settings from Compare")
-        let done = app.navigationBars["Settings"].buttons["Done"]
+        let done = app.buttons["Done"].firstMatch
         assertControl(done, "Settings: Done after Compare")
         done.tap()
 
@@ -111,10 +110,10 @@ final class LumaUITests: XCTestCase {
         let gallery = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Gallery,'")).firstMatch
         assertControl(gallery, "Camera: Gallery button")
         gallery.tap()
-        let galleryDone = app.navigationBars["Luma photos"].buttons["Done"]
-        XCTAssertTrue(galleryDone.waitForExistence(timeout: 8), "Gallery screen did not appear")
-        assertControl(galleryDone, "Gallery: Done")
         let noPhotos = app.staticTexts["No photos yet"]
+        XCTAssertTrue(noPhotos.waitForExistence(timeout: 8), "Gallery screen did not appear")
+        let galleryDone = app.buttons["Done"].firstMatch
+        assertControl(galleryDone, "Gallery: Done")
         assertOnScreen(noPhotos, "Gallery: empty state")
         let takePhoto = app.buttons["gallery-empty-action"]
         assertControl(takePhoto, "Gallery: Take a photo button")
@@ -211,8 +210,9 @@ final class LumaUITests: XCTestCase {
         let settingsButton = app.buttons["Settings"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 8), "Camera screen did not appear after Start shooting")
         settingsButton.tap()
-        let settingsDone = app.navigationBars["Settings"].buttons["Done"]
-        XCTAssertTrue(settingsDone.waitForExistence(timeout: 8), "Settings screen did not appear")
+        XCTAssertTrue(app.staticTexts["Look"].waitForExistence(timeout: 8), "Settings screen did not appear")
+        let settingsDone = app.buttons["Done"].firstMatch
+        assertControl(settingsDone, "Settings: Done")
 
         let permissionNote = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'A denied permission cannot ask again'")).firstMatch
         reveal(permissionNote)
