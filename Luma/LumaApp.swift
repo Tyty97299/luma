@@ -32,6 +32,7 @@ struct RootView: View {
     @ObservedObject var tuning: LensTuningStore
 
     @State private var showPermissionCard = false
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
@@ -42,12 +43,21 @@ struct RootView: View {
                        calibration: calibration,
                        tuning: tuning)
             if showPermissionCard {
-                PermissionsCard(permissions: permissions) {
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-                        showPermissionCard = false
+                ZStack {
+                    // A modal scrim: the card is the only thing that takes touches
+                    // while it is up, and the camera chrome behind it is dimmed.
+                    Color.black.opacity(0.55)
+                        .ignoresSafeArea()
+                        .contentShape(Rectangle())
+                        .onTapGesture {}
+                    PermissionsCard(permissions: permissions) {
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                            showPermissionCard = false
+                        }
                     }
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 }
-                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                .transition(.opacity)
                 .zIndex(10)
             }
         }
@@ -68,6 +78,15 @@ struct RootView: View {
         }
         .onChange(of: showPermissionCard) { _, visible in
             if visible == false, permissions.cameraAllowed {
+                Task { await camera.start() }
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // Returning from iPhone Settings: read the true status again and
+            // start the camera if access was granted while the app was away.
+            guard phase == .active else { return }
+            permissions.refresh()
+            if permissions.cameraAllowed {
                 Task { await camera.start() }
             }
         }
