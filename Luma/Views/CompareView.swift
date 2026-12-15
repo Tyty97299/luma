@@ -64,9 +64,21 @@ struct CompareView: View {
     private var lumaPicker: some View {
         Panel("1. Pick a Luma photo") {
             if library.shots.isEmpty {
-                Text("No Luma photos yet.")
-                    .font(.caption)
-                    .foregroundStyle(Theme.textTertiary)
+                VStack(alignment: .leading, spacing: Theme.Space.tight) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "photo.on.rectangle.angled")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Theme.accent)
+                        Text("No Luma photos yet")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Theme.textPrimary)
+                    }
+                    Text("Close Compare, take a photo in Luma, then come back and pick both photos.")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("compare-empty-message")
+                }
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
@@ -258,7 +270,9 @@ struct CompareView: View {
     private var emptyState: some View {
         Panel("Waiting for two photos") {
             VStack(alignment: .leading, spacing: Theme.Space.tight) {
-                Text("Pick a Luma photo above, then the photo of the same scene from the Camera app.")
+                Text(library.shots.isEmpty
+                     ? "Compare needs a Luma photo first. Close Compare, take a photo in Luma, then come back."
+                     : "Pick a Luma photo above, then the photo of the same scene from the Camera app.")
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
