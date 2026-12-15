@@ -102,6 +102,13 @@ jobs:
               echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+          # Annotations are readable from the API, so the warnings are not lost
+          # in a long log. GitHub shows at most ten per step.
+          if [ -f /tmp/xcodebuild.log ]; then
+            grep -E 'warning:' /tmp/xcodebuild.log | sed 's|/Users/runner/work/luma/luma/||' | sort -u | head -n 10 | while IFS= read -r line; do
+              echo "::warning title=Compiler::${line}"
+            done
+          fi
 
       - name: Package Payload into an unsigned IPA
         id: package

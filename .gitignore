@@ -9,3 +9,5 @@ xcuserdata/
 Luma/Assets.xcassets/AppIcon.appiconset/AppIcon1024.png
 Luma/Assets.xcassets/AppIcon.appiconset/AppIcon1024-dark.png
 Luma/Assets.xcassets/AppIcon.appiconset/AppIcon1024-tinted.png
+# A local Swift toolchain used to run the maths tests without Xcode.
+.toolchain/
