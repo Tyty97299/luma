@@ -68,6 +68,17 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
 
+      - name: Publish the picture report as an annotation
+        if: always()
+        run: |
+          if [ -f picture-report.md ]; then
+            python3 - <<'PY'
+          text = open('picture-report.md', encoding='utf-8').read()
+          encoded = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          print('::notice title=Picture check::' + encoded)
+          PY
+          fi
+
       - name: Draw the app icons
         run: python3 Tools/make_icon.py
 
