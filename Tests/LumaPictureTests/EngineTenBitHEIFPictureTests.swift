@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 @testable import LumaMath
 
 /// Ten-bit HEIF round-trip from the engine's own output path: a Display P3
-/// CIImage rendered with `CIContext.createCGImage(format: .RGBA16,
+/// CIImage rendered with `CIContext.createCGImage(format: .RGB10,
 /// colorSpace: displayP3)`, written by `PhotoEncoder.writeHEIF`, then read
 /// back with the real ImageIO decoder. The report tells the measured bit
 /// depth, colour space and value error plainly; if ImageIO drops the file to
@@ -18,7 +18,7 @@ final class EngineTenBitHEIFPictureTests: XCTestCase {
     private let height = 64
     private let patchWidth = 16
 
-    private func makeEngineImage(context: CIContext) -> CGImage? {
+    private func makeEngineSource() -> CIImage? {
         guard let space = CGColorSpace(name: CGColorSpace.displayP3) else { return nil }
         let extent = CGRect(x: 0, y: 0, width: width, height: height)
         let patches: [(CGFloat, CGFloat, CGFloat)] = [
@@ -29,15 +29,14 @@ final class EngineTenBitHEIFPictureTests: XCTestCase {
             (0.0200, 0.0150, 0.0100),   // band 4: deep shadow
             (0.0500, 0.1400, 0.8000)    // band 5: wide P3 blue
         ]
-        guard let black = CGColor(colorSpace: space, components: [0, 0, 0, 1]) else { return nil }
-        var image = CIImage(color: CIColor(cgColor: black)).cropped(to: extent)
+        var image = CIImage(color: CIColor(cgColor: CGColor(colorSpace: space, components: [0, 0, 0, 1])!))
+            .cropped(to: extent)
         for (index, patch) in patches.enumerated() {
             guard let color = CGColor(colorSpace: space, components: [patch.0, patch.1, patch.2, 1]) else { return nil }
             let rect = CGRect(x: index * patchWidth, y: 0, width: patchWidth, height: height)
             image = CIImage(color: CIColor(cgColor: color)).cropped(to: rect).composited(over: image)
         }
-        // The engine's own encoding call: RGBA16 in Display P3.
-        return context.createCGImage(image, from: extent, format: .RGBA16, colorSpace: space)
+        return image
     }
 
     private func render16(_ image: CIImage, context: CIContext) -> [UInt16]? {
@@ -106,12 +105,14 @@ final class EngineTenBitHEIFPictureTests: XCTestCase {
                                                .workingColorSpace: linear,
                                                .outputColorSpace: space]
         let context = CIContext(options: options)
-        guard let engineImage = makeEngineImage(context: context) else {
-            XCTFail("could not render the engine-style RGBA16 image")
+        guard let engineSource = makeEngineSource(),
+              let engineImage = context.createCGImage(engineSource, from: engineSource.extent,
+                                                      format: .RGB10, colorSpace: space) else {
+            XCTFail("could not render the engine-style RGB10 image")
             return
         }
-        let before = try XCTUnwrap(render16(CIImage(cgImage: engineImage), context: context),
-                                   "could not read the engine image back in 16-bit")
+        let before = try XCTUnwrap(render16(engineSource, context: context),
+                                   "could not read the engine source in 16-bit")
         let beforeGrey = patchMean(before, width: width, band: 0)
         let beforeStep = patchMean(before, width: width, band: 1)
         let beforeStepDelta = beforeStep.0 - beforeGrey.0
@@ -133,9 +134,6 @@ final class EngineTenBitHEIFPictureTests: XCTestCase {
         }
         let properties = dict(CGImageSourceCopyPropertiesAtIndex(source, 0, nil))
         let fileDepth = number(properties[kCGImagePropertyDepth as String]) ?? -1
-        let fileBitsPerComponent = number(properties[kCGImagePropertyBitsPerSample as String]) ?? -1
-        let samplesPerPixel = number(properties[kCGImagePropertySamplesPerPixel as String]) ?? -1
-        let fileBitsPerPixel = fileBitsPerComponent >= 0 && samplesPerPixel >= 0 ? fileBitsPerComponent * samplesPerPixel : -1
         let fileOrientation = Int(number(properties[kCGImagePropertyOrientation as String]) ?? 1)
         let fileProfile = (properties[kCGImagePropertyProfileName as String] as? String) ?? "nil"
         let fileColorModel = (properties[kCGImagePropertyColorModel as String] as? String) ?? "nil"
@@ -168,7 +166,7 @@ final class EngineTenBitHEIFPictureTests: XCTestCase {
         let afterStepDelta = afterStep.0 - afterGrey.0
         let stepSurvived = abs(afterStepDelta) >= max(abs(beforeStepDelta) * 0.5, 20)
         let profileSurvived = fileProfile.localizedCaseInsensitiveContains("P3") || decodedSpaceName.localizedCaseInsensitiveContains("P3")
-        let tenBitSurvived = fileDepth >= 10 || fileBitsPerComponent >= 10 || decodedBits >= 10
+        let tenBitSurvived = fileDepth >= 10 || decodedBits >= 10
         let eightBitBound = 300.0
         let tenBitBound = 256.0
 
@@ -176,7 +174,7 @@ final class EngineTenBitHEIFPictureTests: XCTestCase {
             "| field | engine output / promise | read back from HEIF | survived |",
             "| --- | --- | --- | --- |",
             "| engine image | \(engineImage.width) x \(engineImage.height), \(engineImage.bitsPerComponent) bits/component, \(engineImage.bitsPerPixel) bits/pixel, \(colorSpaceName(engineImage)) | \(decoded.width) x \(decoded.height), \(decodedBits) bits/component, \(decodedPixelBits) bits/pixel, \(decodedSpaceName) | dims: \(decoded.width == width && decoded.height == height ? "yes" : "no") |",
-            String(format: "| file depth | 10-bit claim (engine CGImage is 16-bit RGBA) | depth %.0f, bits/sample %.0f, samples/pixel %.0f, bits/pixel %.0f | %@ |", fileDepth, fileBitsPerComponent, samplesPerPixel, fileBitsPerPixel, tenBitSurvived ? "10-bit kept" : "dropped to 8-bit"),
+            String(format: "| file depth | 10-bit claim (engine CGImage is RGB10) | depth %.0f, decoded %d bits/component, %d bits/pixel | %@ |", fileDepth, decodedBits, decodedPixelBits, tenBitSurvived ? "10-bit kept" : "dropped to 8-bit"),
             "| colour space | Display P3 | profile \(fileProfile), decoded \(decodedSpaceName), model \(fileColorModel) | \(profileSurvived ? "yes" : "no") |",
             "| orientation | 1 (upright pixels) | \(fileOrientation) | \(fileOrientation == 1 ? "yes" : "no") |",
             "| file size | - | \(fileBytes) bytes | - |",
@@ -186,8 +184,8 @@ final class EngineTenBitHEIFPictureTests: XCTestCase {
             "- Per-band error: \(bandErrors.joined(separator: ", ")).",
             tenBitSurvived
                 ? "- ImageIO kept a high-bit-depth HEIF: file properties or decoded CGImage report at least 10 bits per component."
-                : "- ImageIO dropped the written HEIF to 8 bits per component (file depth \(String(format: "%.0f", fileDepth)), decoded \(decodedBits) bits/component). The 16-bit RGBA engine output is quantised to 8 bits by the HEIF writer before it reaches the file. The honest claim is 8-bit HEIF, not 10-bit HEIF.",
-            "- This bench uses the engine's exact `CIContext.createCGImage(..., format: .RGBA16, colorSpace: displayP3)` call and the exact `PhotoEncoder.writeHEIF` call, with a synthetic Display P3 image; it does not run Metal or a physical device."
+                : "- ImageIO dropped the written HEIF to 8 bits per component (file depth \(String(format: "%.0f", fileDepth)), decoded \(decodedBits) bits/component). The 10-bit RGB10 engine output is quantised to 8 bits by the HEIF writer before it reaches the file. The honest claim is 8-bit HEIF, not 10-bit HEIF.",
+            "- This bench uses the engine's exact `CIContext.createCGImage(..., format: .RGB10, colorSpace: displayP3)` call and the exact `PhotoEncoder.writeHEIF` call, with a synthetic Display P3 image; it does not run Metal or a physical device."
         ]
         let report = ("Ten-bit HEIF round-trip via the engine's own encoding call and `PhotoEncoder.writeHEIF`, then ImageIO decode.\n\n" + rows.joined(separator: "\n"))
         PictureReport.section("Ten-bit HEIF round-trip", report)
