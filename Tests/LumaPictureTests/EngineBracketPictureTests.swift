@@ -38,25 +38,25 @@ extension EnginePictureTests {
 
         // Highlight headroom: scene 1.6 linear. The base frame clips at 1.0.
         let highlightScene = Plane.flat(width: 8, height: 8, Pixel(1.6, 1.6, 1.6))
-        let highlightOut = try kernel(bracketFrames(highlightScene), device: device)
+        let highlightOut = try kernel(bracketFrames(highlightScene), device)
         let highlight = luma(highlightOut.pixels[4 * 8 + 4])
         let highlightStops = highlight > 0 ? log2(Double(highlight)) : -99.0
 
         // A second patch just above the bright frame's clip point (0.25).
         let midScene = Plane.flat(width: 8, height: 8, Pixel(0.5, 0.5, 0.5))
-        let midOut = try kernel(bracketFrames(midScene), device: device)
+        let midOut = try kernel(bracketFrames(midScene), device)
         let mid = luma(midOut.pixels[4 * 8 + 4])
 
         // Dark patch and a 12-step dark ramp at half-stop spacing.
         let darkScene = Plane.flat(width: 8, height: 8, Pixel(0.0005, 0.0005, 0.0005))
-        let darkOut = try kernel(bracketFrames(darkScene), device: device)
+        let darkOut = try kernel(bracketFrames(darkScene), device)
         let dark = luma(darkOut.pixels[4 * 8 + 4])
         let darkPercent = (dark / 0.0005 - 1) * 100
 
         let steps = (0..<12).map { Float(0.002 * pow(2.0, -Double(11 - $0) / 3.0)) }
         let darkRampScene = Plane(width: 12, height: 8) { x, _ in Pixel(steps[x], steps[x], steps[x]) }
         let darkRampFrames = bracketFrames(darkRampScene)
-        let darkRampOut = try kernel(darkRampFrames, device: device)
+        let darkRampOut = try kernel(darkRampFrames, device)
         var rampNonzero = 0, rampWithin = 0, baseNonzero = 0, baseWithin = 0
         for x in 0..<12 {
             let value = luma(darkRampOut.pixels[4 * 12 + x])
@@ -69,7 +69,7 @@ extension EnginePictureTests {
 
         // Neutral grey 0.18 across the blend.
         let greyScene = Plane.flat(width: 8, height: 8, Pixel(0.18, 0.18, 0.18))
-        let greyOut = try kernel(bracketFrames(greyScene), device: device)
+        let greyOut = try kernel(bracketFrames(greyScene), device)
         let grey = greyOut.pixels[4 * 8 + 4]
         let greySpread = (max(grey.x, max(grey.y, grey.z)) - min(grey.x, min(grey.y, grey.z))) * 255
         let greyError = (luma(grey) / 0.18 - 1) * 100
@@ -79,7 +79,7 @@ extension EnginePictureTests {
             let value = Float(0.02 * pow(2.0, 7.0 * Double(x) / 255.0))
             return Pixel(value, value, value)
         }
-        let gradientOut = try kernel(bracketFrames(gradientScene), device: device)
+        let gradientOut = try kernel(bracketFrames(gradientScene), device)
         var gradientMean: Float = 0
         var gradientMax: Float = 0
         var gradientSeam: Float = 0
@@ -106,7 +106,7 @@ extension EnginePictureTests {
             let value: Float = x < 48 ? 1.6 : 1.6 * (1 + 0.2 * checker)
             return Pixel(value, value, value)
         }
-        let blockOut = try kernel(bracketFrames(blockScene), device: device)
+        let blockOut = try kernel(bracketFrames(blockScene), device)
         func blockMeans(_ plane: Plane) -> (left: Float, right: Float) {
             var left: Float = 0, right: Float = 0
             for x in 40..<46 { left += displayLevel(plane.pixels[24 * 96 + x]) / 6 }
