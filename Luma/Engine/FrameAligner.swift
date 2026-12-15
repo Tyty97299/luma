@@ -51,17 +51,27 @@ struct FrameAligner {
         let scaled = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         let width = max(8, Int(scaled.extent.width.rounded(.down)))
         let height = max(8, Int(scaled.extent.height.rounded(.down)))
-        var bytes = [UInt8](repeating: 0, count: width * height)
+        // RGBA8 is supported by every CoreImage renderer; L8 rendering was
+        // not reliable on macOS 26 and trapped during the picture check.
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
         let moved = scaled.transformed(by: CGAffineTransform(translationX: -scaled.extent.origin.x,
                                                              y: -scaled.extent.origin.y))
         context.render(moved,
                        toBitmap: &bytes,
-                       rowBytes: width,
+                       rowBytes: width * 4,
                        bounds: bounds,
-                       format: .L8,
-                       colorSpace: CGColorSpaceCreateDeviceGray())
-        return Plane(values: bytes.map { Float($0) / 255 }, width: width, height: height)
+                       format: .RGBA8,
+                       colorSpace: CGColorSpaceCreateDeviceRGB())
+        var values = [Float](repeating: 0, count: width * height)
+        for index in 0..<(width * height) {
+            let offset = index * 4
+            let r = Float(bytes[offset]) / 255
+            let g = Float(bytes[offset + 1]) / 255
+            let b = Float(bytes[offset + 2]) / 255
+            values[index] = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        return Plane(values: values, width: width, height: height)
     }
 
     /// Moves the target image back onto the reference frame.
