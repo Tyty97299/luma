@@ -54,7 +54,6 @@ enum PhotoEncoder {
             kCGImagePropertyProfileName: "Display P3",
             kCGImagePropertyExifDictionary: exif,
             kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFSoftware: softwareName],
-            kCGImagePropertyExifDictionary: exif,
             kCGImageDestinationLossyCompressionQuality: 1.0
         ]
     }
