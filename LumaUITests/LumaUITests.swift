@@ -39,7 +39,7 @@ final class LumaUITests: XCTestCase {
         assertControl(settingsButton, "Launch: Settings button")
         XCTAssertFalse(app.staticTexts["permissions-title"].exists, "Permission card still covers the camera screen")
 
-        // Tap a chrome control first: it must work and must bring the faded chrome back.
+        // Tap chrome controls first: each must work and switch the camera mode.
         let proMode = app.buttons["Pro"]
         assertControl(proMode, "Launch: Pro mode button")
         proMode.tap()
@@ -57,7 +57,7 @@ final class LumaUITests: XCTestCase {
         // Settings
         settingsButton.tap()
         assertOnScreen(app.staticTexts["Look"], "Settings screen")
-        let settingsDone = app.buttons["Done"].firstMatch
+        let settingsDone = activeDoneButton()
         assertControl(settingsDone, "Settings: Done")
         takeScreenshot("02-settings")
 
@@ -69,7 +69,7 @@ final class LumaUITests: XCTestCase {
 
         openCalibration.tap()
         assertOnScreen(app.staticTexts["Why this helps"], "Calibration screen")
-        let calibrationDone = app.buttons["Done"].firstMatch
+        let calibrationDone = activeDoneButton()
         assertControl(calibrationDone, "Calibration: Done")
         takeScreenshot("04-calibration")
 
@@ -96,7 +96,7 @@ final class LumaUITests: XCTestCase {
         assertControl(openCompare, "Settings: Open Compare button")
         openCompare.tap()
         assertOnScreen(app.staticTexts["How to read this"], "Compare screen")
-        let compareDone = app.buttons["Done"].firstMatch
+        let compareDone = activeDoneButton()
         assertControl(compareDone, "Compare: Done")
         assertControl(app.buttons["Choose a photo"], "Compare: Choose a photo")
         takeScreenshot("06-compare")
@@ -111,7 +111,7 @@ final class LumaUITests: XCTestCase {
 
         compareDone.tap()
         XCTAssertTrue(openCompare.waitForExistence(timeout: 8), "Did not return to Settings from Compare")
-        let done = app.buttons["Done"].firstMatch
+        let done = activeDoneButton()
         assertControl(done, "Settings: Done after Compare")
         done.tap()
 
@@ -122,7 +122,7 @@ final class LumaUITests: XCTestCase {
         gallery.tap()
         let noPhotos = app.staticTexts["No photos yet"]
         assertOnScreen(noPhotos, "Gallery screen")
-        let galleryDone = app.buttons["Done"].firstMatch
+        let galleryDone = activeDoneButton()
         assertControl(galleryDone, "Gallery: Done")
         assertOnScreen(noPhotos, "Gallery: empty state")
         let takePhoto = app.buttons["gallery-empty-action"]
@@ -137,14 +137,14 @@ final class LumaUITests: XCTestCase {
 
     // MARK: - Permission states
 
-    /// Run with camera denied and photos allowed.
+    /// Run with camera reset to "not asked" and photos allowed; the test denies camera.
     @MainActor
     func testCameraDenied() throws {
         app = XCUIApplication()
         app.launch()
 
         if !app.staticTexts["permissions-title"].waitForExistence(timeout: 2) {
-            // If the camera is not asked yet, RootView is waiting on the system prompt: deny it.
+            // RootView is waiting on the system camera prompt: deny it.
             XCTAssertTrue(tapSystemAlertButton(.deny, timeout: 10),
                           "Camera permission alert did not appear, so camera could not be denied")
         }
@@ -175,7 +175,7 @@ final class LumaUITests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
-    /// Run with camera allowed and photos denied (or reset to not asked).
+    /// Run with camera allowed and photos reset to "not asked"; the test denies photos.
     @MainActor
     func testPhotosDenied() throws {
         app = XCUIApplication()
@@ -221,7 +221,7 @@ final class LumaUITests: XCTestCase {
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 8), "Camera screen did not appear after Start shooting")
         settingsButton.tap()
         assertOnScreen(app.staticTexts["Look"], "Settings screen")
-        let settingsDone = app.buttons["Done"].firstMatch
+        let settingsDone = activeDoneButton()
         assertControl(settingsDone, "Settings: Done")
 
         let permissionNote = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'A denied permission cannot ask again'")).firstMatch
@@ -244,6 +244,25 @@ final class LumaUITests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    /// A sheet shown over another sheet leaves the lower Done button in the
+    /// tree. Return the top-most Done button that can receive touches.
+    @MainActor
+    private func activeDoneButton() -> XCUIElement {
+        let buttons = app.buttons.matching(NSPredicate(format: "label == 'Done'"))
+        let count = buttons.count
+        var fallback: XCUIElement?
+        if count > 0 {
+            for index in stride(from: count - 1, through: 0, by: -1) {
+                let button = buttons.element(boundBy: index)
+                if button.exists {
+                    if button.isHittable { return button }
+                    if fallback == nil { fallback = button }
+                }
+            }
+        }
+        return fallback ?? buttons.firstMatch
     }
 
     @MainActor

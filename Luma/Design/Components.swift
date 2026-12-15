@@ -85,10 +85,10 @@ struct GlassSegmented<Item: Hashable>: View {
                 } label: {
                     Text(title(item))
                         .font(.system(size: 12, weight: active ? .bold : .medium))
-                        .foregroundStyle(active ? Theme.textPrimary : Theme.textSecondary)
+                        .foregroundStyle(active ? Color(hex: 0x1A0D05) : Theme.textSecondary)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .padding(.horizontal, 10)
+                        .minimumScaleFactor(0.75)
+                        .padding(.horizontal, 6)
                         .frame(minHeight: 30)
                         .frame(maxWidth: .infinity)
                         .contentShape(Rectangle())
