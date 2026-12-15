@@ -79,6 +79,7 @@ jobs:
           xcrun simctl install "$UDID" "$APP"
           xcrun simctl privacy "$UDID" grant camera com.tyty97299.luma
           xcrun simctl privacy "$UDID" grant photos com.tyty97299.luma
+          xcrun simctl privacy "$UDID" grant photos-add com.tyty97299.luma || true
           xcrun simctl launch "$UDID" com.tyty97299.luma
           sleep 4
           xcrun simctl io "$UDID" screenshot screenshots/00-cold-launch.png
@@ -93,6 +94,7 @@ jobs:
           set -o pipefail
           xcrun simctl privacy "${{ steps.sim.outputs.udid }}" grant camera com.tyty97299.luma
           xcrun simctl privacy "${{ steps.sim.outputs.udid }}" grant photos com.tyty97299.luma
+          xcrun simctl privacy "${{ steps.sim.outputs.udid }}" grant photos-add com.tyty97299.luma || true
           xcodebuild test-without-building \
             -project Luma.xcodeproj \
             -scheme Luma \
@@ -106,8 +108,9 @@ jobs:
         run: |
           set -o pipefail
           UDID="${{ steps.sim.outputs.udid }}"
-          xcrun simctl privacy "$UDID" revoke camera com.tyty97299.luma
-          xcrun simctl privacy "$UDID" grant photos com.tyty97299.luma
+          # Reset camera to notDetermined; the UI test taps Don't Allow on the real prompt.
+          xcrun simctl privacy "$UDID" reset camera com.tyty97299.luma
+          xcrun simctl privacy "$UDID" grant photos com.tyty97299.luma || true
           xcodebuild test-without-building \
             -project Luma.xcodeproj \
             -scheme Luma \
@@ -121,8 +124,10 @@ jobs:
         run: |
           set -o pipefail
           UDID="${{ steps.sim.outputs.udid }}"
-          xcrun simctl privacy "$UDID" grant camera com.tyty97299.luma
-          xcrun simctl privacy "$UDID" revoke photos com.tyty97299.luma
+          # Reset photos to notDetermined; the UI test taps Don't Allow on the real prompt.
+          xcrun simctl privacy "$UDID" grant camera com.tyty97299.luma || true
+          xcrun simctl privacy "$UDID" reset photos com.tyty97299.luma
+          xcrun simctl privacy "$UDID" reset photos-add com.tyty97299.luma || true
           xcodebuild test-without-building \
             -project Luma.xcodeproj \
             -scheme Luma \
