@@ -46,7 +46,7 @@ final class LumaUITests: XCTestCase {
 
         // Settings
         settingsButton.tap()
-        XCTAssertTrue(app.staticTexts["Look"].waitForExistence(timeout: 8), "Settings screen did not appear")
+        assertOnScreen(app.staticTexts["Look"], "Settings screen")
         let settingsDone = app.buttons["Done"].firstMatch
         assertControl(settingsDone, "Settings: Done")
         takeScreenshot("02-settings")
@@ -58,7 +58,7 @@ final class LumaUITests: XCTestCase {
         takeScreenshot("03-settings-calibration")
 
         openCalibration.tap()
-        XCTAssertTrue(app.staticTexts["Why this helps"].waitForExistence(timeout: 8), "Calibration screen did not appear")
+        assertOnScreen(app.staticTexts["Why this helps"], "Calibration screen")
         let calibrationDone = app.buttons["Done"].firstMatch
         assertControl(calibrationDone, "Calibration: Done")
         takeScreenshot("04-calibration")
@@ -85,7 +85,7 @@ final class LumaUITests: XCTestCase {
         reveal(openCompare)
         assertControl(openCompare, "Settings: Open Compare button")
         openCompare.tap()
-        XCTAssertTrue(app.staticTexts["How to read this"].waitForExistence(timeout: 8), "Compare screen did not appear")
+        assertOnScreen(app.staticTexts["How to read this"], "Compare screen")
         let compareDone = app.buttons["Done"].firstMatch
         assertControl(compareDone, "Compare: Done")
         assertControl(app.buttons["Choose a photo"], "Compare: Choose a photo")
@@ -111,7 +111,7 @@ final class LumaUITests: XCTestCase {
         assertControl(gallery, "Camera: Gallery button")
         gallery.tap()
         let noPhotos = app.staticTexts["No photos yet"]
-        XCTAssertTrue(noPhotos.waitForExistence(timeout: 8), "Gallery screen did not appear")
+        assertOnScreen(noPhotos, "Gallery screen")
         let galleryDone = app.buttons["Done"].firstMatch
         assertControl(galleryDone, "Gallery: Done")
         assertOnScreen(noPhotos, "Gallery: empty state")
@@ -210,7 +210,7 @@ final class LumaUITests: XCTestCase {
         let settingsButton = app.buttons["Settings"]
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 8), "Camera screen did not appear after Start shooting")
         settingsButton.tap()
-        XCTAssertTrue(app.staticTexts["Look"].waitForExistence(timeout: 8), "Settings screen did not appear")
+        assertOnScreen(app.staticTexts["Look"], "Settings screen")
         let settingsDone = app.buttons["Done"].firstMatch
         assertControl(settingsDone, "Settings: Done")
 
@@ -250,7 +250,15 @@ final class LumaUITests: XCTestCase {
     @MainActor
     private func assertOnScreen(_ element: XCUIElement, _ name: String,
                                 file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(element.waitForExistence(timeout: 8), "\(name) did not appear", file: file, line: line)
+        if !element.waitForExistence(timeout: 8) {
+            print("LumaUITests: \(name) did not appear. App tree:\n\(app.debugDescription)")
+            let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            attachment.name = "debug-missing-screen"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            XCTFail("\(name) did not appear", file: file, line: line)
+            return
+        }
         XCTAssertTrue(isInsideWindow(element.frame),
                       "\(name) is clipped or off screen: frame \(element.frame), window \(windowFrame())",
                       file: file, line: line)
