@@ -18,6 +18,7 @@ let package = Package(
             path: "Luma",
             sources: [
                 "Engine/ColorScience.swift",
+                "Engine/GeometryMath.swift",
                 "Engine/NoiseModel.swift",
                 "Engine/SharpnessMath.swift",
                 "Engine/TilePlanner.swift",

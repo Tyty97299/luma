@@ -1,0 +1,66 @@
+import Foundation
+
+/// Geometry the camera and the engine share, and that the tests can check
+/// without a device: the roll of the phone from gravity, and the largest
+/// upright crop that survives a rotation.
+///
+/// Foundation only, so `swift test` builds it as part of `LumaMath` and the app
+/// target compiles the same file.
+enum GeometryMath {
+    /// Roll of the phone in degrees, from the gravity vector in the device
+    /// frame. Zero is level. Positive means the phone is turned clockwise when
+    /// the screen is seen from the front, so the horizon in the photo leans the
+    /// other way.
+    static func rollDegrees(gravityX: Double, gravityY: Double) -> Double {
+        guard gravityX.isFinite, gravityY.isFinite else { return 0 }
+        let length = (gravityX * gravityX + gravityY * gravityY).squareRoot()
+        guard length > 1e-6 else { return 0 }
+        // Gravity points along -y when the phone is level.
+        let radians = atan2(gravityX, -gravityY)
+        return radians * 180 / .pi
+    }
+
+    /// True when the roll is worth correcting: past the noise floor of the
+    /// sensor, and inside the range where the crop still keeps most of the
+    /// frame. A 10 degree correction throws away too much.
+    static func shouldStraighten(rollDegrees: Double,
+                                 minimum: Double = 0.2,
+                                 maximum: Double = 8) -> Bool {
+        guard rollDegrees.isFinite else { return false }
+        let magnitude = abs(rollDegrees)
+        return magnitude >= minimum && magnitude <= maximum
+    }
+
+    /// The largest centred rectangle with the same aspect ratio that fits
+    /// inside a `width` x `height` frame rotated by `rollDegrees`.
+    ///
+    /// Returns whole pixels and never more than the input. At zero degrees the
+    /// frame is unchanged; at 45 degrees a square keeps 1/sqrt(2) of its side.
+    static func uprightCrop(width: Int, height: Int,
+                            rollDegrees: Double) -> (width: Int, height: Int) {
+        guard width > 0, height > 0 else { return (0, 0) }
+        guard rollDegrees.isFinite else { return (width, height) }
+
+        // A rotation past 90 degrees is the same crop as its mirror, and the
+        // cosine changes sign there, so fold the angle into 0...90 first.
+        let full = abs(rollDegrees).truncatingRemainder(dividingBy: 180)
+        let folded = full > 90 ? 180 - full : full
+        let angle = folded * .pi / 180
+        guard angle > 1e-9 else { return (width, height) }
+
+        let w = Double(width)
+        let h = Double(height)
+        let c = cos(angle)
+        let s = sin(angle)
+        // A rectangle of size (k*w, k*h) rotated by the angle has a bounding
+        // box of (k*(w*c + h*s), k*(w*s + h*c)). Both must fit in (w, h).
+        let scale = min(w / (w * c + h * s), h / (w * s + h * c))
+        guard scale.isFinite, scale > 0 else { return (width, height) }
+
+        // Round to the nearest pixel: cos(90 degrees) is not exactly zero, and
+        // flooring would turn a square at 90 degrees into 999 pixels.
+        let newWidth = min(width, max(1, Int((w * scale).rounded())))
+        let newHeight = min(height, max(1, Int((h * scale).rounded())))
+        return (newWidth, newHeight)
+    }
+}
