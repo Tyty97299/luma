@@ -232,19 +232,22 @@ extension EnginePictureTests {
         lines.append(String(format: "Line pair (2 px bright / 2 px dark, 0.85 / 0.15 neutral, period 4 px = Nyquist of the colour sampling; vertical and horizontal): false colour = chroma RMS %.2f%% and max %.2f%% of the stripe amplitude; luma contrast kept %.1f%%.",
                             falseColourMean, falseColourMax, contrastMin))
 
+        let rampGuard: Float = 1.0 / 255.0
         let verdict = (meanDE <= 0.5 && worstDE <= 1.0 && meanPct <= 1.0 && maxPct <= 1.5
+            && maxSpread <= rampGuard && maxLumaError <= rampGuard
             && zipper <= 1.0 && fringe <= 5.0 && falseColourMax <= 1.0 && contrastMin >= 95.0) ? "pass" : "check"
         XCTAssertLessThanOrEqual(meanDE, 0.5)
         XCTAssertLessThanOrEqual(worstDE, 1.0)
         XCTAssertLessThanOrEqual(meanPct, 1.0)
         XCTAssertLessThanOrEqual(maxPct, 1.5)
+        XCTAssertLessThanOrEqual(maxSpread, rampGuard, "grey ramp channel spread")
+        XCTAssertLessThanOrEqual(maxLumaError, rampGuard, "grey ramp luma error")
         XCTAssertLessThanOrEqual(zipper, 1.0)
         XCTAssertLessThanOrEqual(fringe, 5.0)
         XCTAssertLessThanOrEqual(falseColourMax, 1.0)
         XCTAssertGreaterThanOrEqual(contrastMin, 95.0)
         lines.append("")
         lines.append("verdict: \(verdict) (guards: chart delta-E mean <= 0.5 and max <= 1.0, RGB error mean <= 1% and max <= 1.5%, ramp channel spread <= 1/255 and luma error <= 1/255, zipper <= 1% of the step, colour fringing <= 5% of the step, line-pair false colour max <= 1% of the amplitude, luma contrast >= 95%)")
-        _ = (maxSpread, maxLumaError)
         PictureReport.section("Demosaic", lines.joined(separator: "\n"))
     }
 }
