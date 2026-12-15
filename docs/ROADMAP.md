@@ -52,22 +52,36 @@ manual run with `publish = true`.
 - [x] Correctness fixes: memory trim before a stack, flat field before
       orientation, unaligned frames left out, GPU command-buffer errors surfaced,
       bias map at full precision, peaking compares real neighbours.
-- [x] CI green: the workflow parses, every push to main builds the app and runs
-      the maths tests, and the IPA is an artifact only. Run 49439147868 was the
-      first real compile; run 49441052154 repeated it with the test guard.
-- [x] Horizon maths with tests: roll from gravity, the straighten threshold and
-      the upright crop (`GeometryMath`, 13 tests).
+- [x] CI green: every push to main builds the app and runs the tests; the IPA is
+      an artifact only.
+- [x] Horizon maths with tests: roll from gravity, the straighten threshold, the
+      upright crop and the plan the engine acts on (`GeometryMath`, 19 tests).
+- [x] Horizon straightening wired end to end: the roll at the press goes into
+      the bundle, the engine rotates once after the merge and crops to the
+      upright frame, EXIF stays 1, and the note records the roll (when measuring)
+      and the rotation. "Straighten automatically" is on by default, 0.2 to 8
+      degrees, nothing past 8.
+- [x] Live glass horizon guide: a capsule with two bars that tilt with the phone,
+      a degree reading, a "Level" state inside 0.5 degrees, and one soft haptic
+      when it comes level.
 
 ## Next
 
-- [ ] Wire horizon straightening into capture and the engine: store the roll per
-      shot, rotate and crop, and write the angle into the photo note.
-- [ ] Read the CI warning annotations and fix the real ones.
 - [ ] First measured run on the owner's iPhone with the harness on: engine time
-      per stage, peak memory, thermal drift, dropped frames.
-- [ ] Tune the per-lens table from those numbers.
+      per stage, peak memory, thermal drift, dropped frames, and whether the
+      straightened photo is level.
+- [ ] Decide the next image change from those numbers, not from a guess:
+      candidates are denoise before the tone map (so the shadow lift does not
+      amplify what the denoiser left), a chroma-only pass (colour noise is the
+      ugliest part of low light), and per-frame gyro rotation alignment before a
+      stack (hand rotation blurs a 5-frame mean more than translation does).
+- [ ] Remove the remaining `self` captures in `CameraController`: make the
+      controller main-actor isolated or give the session its own actor.
+- [ ] Drop the redundant `try?` at `LumaEngine.swift:86`.
+- [ ] Tune the per-lens table from the measured numbers.
 - [ ] Decide on dual-camera capture after measuring the thermal cost.
-- [ ] Auto keystone from pitch and focal length, after the horizon is wired.
+- [ ] Auto keystone from pitch and focal length, after the horizon is seen on a
+      real photo.
 - [ ] Build and publish 1.0.1 when the owner says so.
 
 ## Rules that do not change
