@@ -268,12 +268,13 @@ final class LumaEngine {
                 var image = frame.image
                 if index != activeReferenceIndex, let referencePlane,
                    let targetPlane = FrameAligner.lumaPlane(from: image, context: context) {
-                    let shift = FrameAligner.estimateShift(reference: referencePlane, target: targetPlane)
-                    if shift.confidence > 0.15 {
-                        let scaleX = reference.extent.width / CGFloat(max(referencePlane.width, 1))
-                        let scaleY = reference.extent.height / CGFloat(max(referencePlane.height, 1))
-                        image = image.transformed(by: CGAffineTransform(translationX: -CGFloat(shift.dx) * scaleX,
-                                                                        y: -CGFloat(shift.dy) * scaleY))
+                    let transform = FrameAligner.estimateTransform(reference: referencePlane, target: targetPlane)
+                    if transform.confidence > 0.15 {
+                        image = FrameAligner.aligned(image,
+                                                     transform: transform,
+                                                     referenceExtent: reference.extent,
+                                                     planeWidth: referencePlane.width,
+                                                     planeHeight: referencePlane.height)
                     } else {
                         // A frame we cannot register is not merged: merging it
                         // would double edges and the note would be a lie.
@@ -1025,28 +1026,17 @@ final class LumaEngine {
     // MARK: - Encoding
 
     private func writeHEIF(_ image: CGImage, to url: URL, frame: CapturedFrame, mode: CaptureMode) throws {
-        guard let destination = CGImageDestinationCreateWithURL(url as CFURL,
-                                                                UTType.heic.identifier as CFString,
-                                                                1,
-                                                                nil) else { throw EngineError.encodeFailed }
-        let exif: [CFString: Any] = [
-            kCGImagePropertyExifISOSpeedRatings: [Int(frame.iso.rounded())],
-            kCGImagePropertyExifExposureTime: frame.exposureSeconds,
-            kCGImagePropertyExifFocalLength: frame.focalLengthMM,
-            kCGImagePropertyExifLensModel: frame.lensName,
-            kCGImagePropertyExifDateTimeOriginal: Self.exifDateString(Date()),
-            kCGImagePropertyExifUserComment: "Luma engine · \(mode.title)"
-        ]
-        let properties: [CFString: Any] = [
-            kCGImagePropertyOrientation: 1,
-            kCGImagePropertyColorModel: "RGB",
-            kCGImagePropertyProfileName: "Display P3",
-            kCGImagePropertyExifDictionary: exif,
-            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFSoftware: "Luma 1.0.1"],
-            kCGImageDestinationLossyCompressionQuality: 1.0
-        ]
-        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { throw EngineError.encodeFailed }
+        let metadata = PhotoNoteMetadata(iso: frame.iso,
+                                         exposureSeconds: frame.exposureSeconds,
+                                         focalLengthMM: frame.focalLengthMM,
+                                         lensName: frame.lensName,
+                                         modeTitle: mode.title,
+                                         orientation: 1)
+        do {
+            try PhotoEncoder.writeHEIF(image, to: url, metadata: metadata)
+        } catch {
+            throw EngineError.encodeFailed
+        }
     }
 
     private func makeThumbnail(_ image: CGImage) -> CGImage? {
