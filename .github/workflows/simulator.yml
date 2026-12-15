@@ -77,9 +77,13 @@ jobs:
           mkdir -p screenshots results
           xcrun simctl uninstall "$UDID" com.tyty97299.luma || true
           xcrun simctl install "$UDID" "$APP"
-          xcrun simctl privacy "$UDID" grant camera com.tyty97299.luma
-          xcrun simctl privacy "$UDID" grant photos com.tyty97299.luma
-          xcrun simctl privacy "$UDID" grant photos-add com.tyty97299.luma || true
+          {
+            echo "== cold launch privacy setup $(date -u)"
+            xcrun simctl privacy "$UDID" grant camera com.tyty97299.luma; echo "grant camera exit $?"
+            xcrun simctl privacy "$UDID" grant photos com.tyty97299.luma; echo "grant photos exit $?"
+            xcrun simctl privacy "$UDID" grant photos-add com.tyty97299.luma; echo "grant photos-add exit $?"
+            sqlite3 "$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Library/TCC/TCC.db" "SELECT service, client, auth_value FROM access WHERE client LIKE '%luma%' ORDER BY service;" 2>&1; echo "tcc query exit $?"
+          } >> /tmp/ui-permissions.log 2>&1 || true
           xcrun simctl launch "$UDID" com.tyty97299.luma
           sleep 4
           xcrun simctl io "$UDID" screenshot screenshots/00-cold-launch.png
@@ -92,13 +96,18 @@ jobs:
       - name: Run main screens UI test (launch, settings, calibration, compare, gallery)
         run: |
           set -o pipefail
-          xcrun simctl privacy "${{ steps.sim.outputs.udid }}" grant camera com.tyty97299.luma
-          xcrun simctl privacy "${{ steps.sim.outputs.udid }}" grant photos com.tyty97299.luma
-          xcrun simctl privacy "${{ steps.sim.outputs.udid }}" grant photos-add com.tyty97299.luma || true
+          UDID="${{ steps.sim.outputs.udid }}"
+          {
+            echo "== main privacy setup $(date -u)"
+            xcrun simctl privacy "$UDID" grant camera com.tyty97299.luma; echo "grant camera exit $?"
+            xcrun simctl privacy "$UDID" grant photos com.tyty97299.luma; echo "grant photos exit $?"
+            xcrun simctl privacy "$UDID" grant photos-add com.tyty97299.luma; echo "grant photos-add exit $?"
+            sqlite3 "$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Library/TCC/TCC.db" "SELECT service, client, auth_value FROM access WHERE client LIKE '%luma%' ORDER BY service;" 2>&1; echo "tcc query exit $?"
+          } >> /tmp/ui-permissions.log 2>&1 || true
           xcodebuild test-without-building \
             -project Luma.xcodeproj \
             -scheme Luma \
-            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -destination "id=$UDID" \
             -derivedDataPath build-sim \
             -only-testing:LumaUITests/LumaUITests/testMainScreens \
             -resultBundlePath results/main.xcresult \
@@ -108,9 +117,13 @@ jobs:
         run: |
           set -o pipefail
           UDID="${{ steps.sim.outputs.udid }}"
-          # Reset camera to notDetermined; the UI test taps Don't Allow on the real prompt.
-          xcrun simctl privacy "$UDID" reset camera com.tyty97299.luma
-          xcrun simctl privacy "$UDID" grant photos com.tyty97299.luma || true
+          # Deny camera. If the runtime resets instead, the UI test taps Don't Allow on the real prompt.
+          {
+            echo "== camera-denied privacy setup $(date -u)"
+            xcrun simctl privacy "$UDID" revoke camera com.tyty97299.luma; echo "revoke camera exit $?"
+            xcrun simctl privacy "$UDID" grant photos com.tyty97299.luma; echo "grant photos exit $?"
+            sqlite3 "$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Library/TCC/TCC.db" "SELECT service, client, auth_value FROM access WHERE client LIKE '%luma%' ORDER BY service;" 2>&1; echo "tcc query exit $?"
+          } >> /tmp/ui-permissions.log 2>&1 || true
           xcodebuild test-without-building \
             -project Luma.xcodeproj \
             -scheme Luma \
@@ -124,10 +137,14 @@ jobs:
         run: |
           set -o pipefail
           UDID="${{ steps.sim.outputs.udid }}"
-          # Reset photos to notDetermined; the UI test taps Don't Allow on the real prompt.
-          xcrun simctl privacy "$UDID" grant camera com.tyty97299.luma || true
-          xcrun simctl privacy "$UDID" reset photos com.tyty97299.luma
-          xcrun simctl privacy "$UDID" reset photos-add com.tyty97299.luma || true
+          # Deny photos. If the runtime resets instead, the UI test taps Don't Allow on the real prompt.
+          {
+            echo "== photos-denied privacy setup $(date -u)"
+            xcrun simctl privacy "$UDID" grant camera com.tyty97299.luma; echo "grant camera exit $?"
+            xcrun simctl privacy "$UDID" revoke photos com.tyty97299.luma; echo "revoke photos exit $?"
+            xcrun simctl privacy "$UDID" revoke photos-add com.tyty97299.luma; echo "revoke photos-add exit $?"
+            sqlite3 "$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Library/TCC/TCC.db" "SELECT service, client, auth_value FROM access WHERE client LIKE '%luma%' ORDER BY service;" 2>&1; echo "tcc query exit $?"
+          } >> /tmp/ui-permissions.log 2>&1 || true
           xcodebuild test-without-building \
             -project Luma.xcodeproj \
             -scheme Luma \
@@ -262,5 +279,6 @@ jobs:
             /tmp/ui-main.log
             /tmp/ui-camera-denied.log
             /tmp/ui-photos-denied.log
+            /tmp/ui-permissions.log
           if-no-files-found: warn
           retention-days: 90
