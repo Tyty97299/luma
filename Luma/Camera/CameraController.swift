@@ -45,6 +45,8 @@ private struct ExposureSpec {
 /// Owns the capture session, the lens choice and every manual control.
 final class CameraController: ObservableObject {
     let session = AVCaptureSession()
+    let ringBuffer = PreviewRingBuffer()
+    let motionSampler = MotionSampler()
 
     @Published private(set) var lenses: [LensOption] = []
     @Published private(set) var selectedLensID: String = ""
@@ -54,6 +56,10 @@ final class CameraController: ObservableObject {
     @Published private(set) var lastError: String?
     @Published private(set) var histogram: [Float] = []
     @Published private(set) var histogramMean: Float = 0
+    @Published private(set) var overlayImage: CGImage?
+    @Published private(set) var budget = DeviceBudget()
+    @Published private(set) var latestMotion: MotionSample?
+    @Published private(set) var shutterLagMilliseconds: Int?
 
     // Live camera values, read from the device itself.
     @Published private(set) var liveISO: Float = 0
@@ -83,7 +89,7 @@ final class CameraController: ObservableObject {
     private var pollTimer: Timer?
     private var configured = false
 
-    /// The largest photo dimensions this lens offers.
+    /// The largest photo dimensions this lens offers, and whether RAW is offered.
     private(set) var maxDimensions = CMVideoDimensions(width: 0, height: 0)
     private(set) var rawAvailable = false
 
@@ -116,18 +122,29 @@ final class CameraController: ObservableObject {
             self.histogram = bins
             self.histogramMean = mean
         }
+        analyzer.onFrame = { [weak self] buffer, timestamp in
+            guard let self else { return }
+            let motion = self.motionSampler.sample(at: timestamp)
+            self.ringBuffer.push(buffer, timestamp: timestamp, motion: motion)
+        }
+        analyzer.onOverlay = { [weak self] image in
+            self?.overlayImage = image
+        }
         videoOutput.setSampleBufferDelegate(analyzer, queue: metadataQueue)
         videoOutput.alwaysDiscardsLateVideoFrames = true
     }
 
     deinit {
         pollTimer?.invalidate()
+        motionSampler.stop()
     }
 
     // MARK: - Lifecycle
 
     /// Build the session once, then start it away from the main thread.
     func start() async {
+        motionSampler.start()
+        await MainActor.run { self.budget = DeviceBudget.measure() }
         guard configured == false else {
             resume()
             return
@@ -145,6 +162,7 @@ final class CameraController: ObservableObject {
     func stop() {
         pollTimer?.invalidate()
         pollTimer = nil
+        motionSampler.stop()
         sessionQueue.async { [session] in
             if session.isRunning { session.stopRunning() }
         }
@@ -152,6 +170,7 @@ final class CameraController: ObservableObject {
     }
 
     func resume() {
+        motionSampler.start()
         sessionQueue.async { [session] in
             if session.isRunning == false { session.startRunning() }
         }
@@ -186,7 +205,7 @@ final class CameraController: ObservableObject {
         }
 
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            sessionQueue.async { [session, photoOutput, videoOutput] in
+            sessionQueue.async { [session, photoOutput, videoOutput, weak self] in
                 session.beginConfiguration()
                 session.sessionPreset = .inputPriority
                 if session.canAddInput(input) { session.addInput(input) }
@@ -205,12 +224,12 @@ final class CameraController: ObservableObject {
                 ]
                 if session.canAddOutput(videoOutput) {
                     session.addOutput(videoOutput)
-                    if let connection = videoOutput.connection(with: .video),
-                       connection.isVideoRotationAngleSupported(90) {
+                    if let connection = videoOutput.connection(with: .video), connection.isVideoRotationAngleSupported(90) {
                         connection.videoRotationAngle = 90
                     }
                 }
                 session.commitConfiguration()
+                _ = self
                 continuation.resume()
             }
         }
@@ -236,14 +255,14 @@ final class CameraController: ObservableObject {
     // MARK: - Lenses
 
     private static func discoverLenses(wide: AVCaptureDevice) -> [LensOption] {
-        let discovery = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera,
-                                                                      .builtInUltraWideCamera,
-                                                                      .builtInTelephotoCamera],
-                                                        mediaType: .video,
-                                                        position: .back)
+        var types: [AVCaptureDevice.DeviceType] = [.builtInWideAngleCamera, .builtInUltraWideCamera, .builtInTelephotoCamera]
+        if #available(iOS 15.4, *) {
+            types.append(.builtInTripleCamera)
+        }
+        let discovery = AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: .back)
         let wideFOV = Double(wide.activeFormat.videoFieldOfView)
         var options: [LensOption] = []
-        for candidate in discovery.devices {
+        for candidate in discovery.devices where candidate.deviceType != .builtInTripleCamera {
             let fieldOfView = Double(candidate.activeFormat.videoFieldOfView)
             let zoom: Double
             if wideFOV > 0, fieldOfView > 0 {
@@ -276,8 +295,7 @@ final class CameraController: ObservableObject {
                 if let largest = Self.largestDimensions(for: lens.device) {
                     photoOutput.maxPhotoDimensions = largest
                 }
-                if let connection = photoOutput.connection(with: .video),
-                   connection.isVideoRotationAngleSupported(90) {
+                if let connection = photoOutput.connection(with: .video) {
                     connection.videoRotationAngle = 90
                 }
                 session.commitConfiguration()
@@ -486,7 +504,7 @@ final class CameraController: ObservableObject {
         }
     }
 
-    /// Kelvin to white balance gains. Uses the inverse of the light colour.
+    /// Kelvin and tint to white balance gains. Uses the inverse of the light colour.
     func applyWhiteBalance(kelvin: Int) {
         guard let device, device.isWhiteBalanceModeSupported(.locked) else { return }
         let gains = Self.whiteBalanceGains(kelvin: Double(kelvin),
@@ -545,9 +563,18 @@ final class CameraController: ObservableObject {
 
     // MARK: - Capture
 
-    func capture(plan: CapturePlan, useRaw: Bool, onStage: @escaping (String) -> Void) async throws -> CaptureBundle {
+    /// The mode-based capture path. Every mode states its frames and duration.
+    func capture(mode: CaptureMode,
+                 useRaw: Bool,
+                 onStage: @escaping (String) -> Void) async throws -> CaptureBundle {
         guard let device, session.isRunning else { throw CaptureError.notReady }
         guard isCapturing == false else { throw CaptureError.notReady }
+
+        let budget = await MainActor.run { () -> DeviceBudget in
+            let value = DeviceBudget.measure()
+            self.budget = value
+            return value
+        }
         await MainActor.run { self.isCapturing = true; self.lastError = nil }
         defer {
             restoreAutoExposure()
@@ -555,12 +582,19 @@ final class CameraController: ObservableObject {
             DispatchQueue.main.async { self.isCapturing = false }
         }
 
+        let format = device.activeFormat
+        let base = min(max(device.exposureDuration.seconds, 1.0 / 500.0), 1.0 / 40.0)
+        let count = budget.frameCount(for: mode)
+        let allSteps = mode.steps(baseSeconds: base,
+                                  iso: device.iso,
+                                  minSeconds: format.minExposureDuration.seconds,
+                                  maxSeconds: format.maxExposureDuration.seconds)
+        let steps = Array(allSteps.prefix(count))
         let wantRaw = useRaw && photoOutput.availableRawPhotoPixelFormatTypes.isEmpty == false
-        let specs = Self.exposureSpecs(for: plan, device: device)
-        let referenceIndex = Self.referenceIndex(for: plan, count: specs.count)
+        let referenceIndex = mode.merge == .fuse ? min(1, steps.count - 1) : 0
 
         // A bracket must not drift: hold focus and white balance while it runs.
-        if plan != .single, let deviceError = prepareForBracket(device: device) {
+        if steps.count > 1, let deviceError = prepareForBracket(device: device) {
             throw deviceError
         }
 
@@ -569,14 +603,24 @@ final class CameraController: ObservableObject {
             .appendingPathComponent("luma-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
-        for (index, spec) in specs.enumerated() {
-            await MainActor.run { onStage("Frame \(index + 1) of \(specs.count)") }
-            if spec.automatic == false {
-                Self.applyExposure(spec, to: device)
+        let pressTime = MotionSampler.now()
+        var firstFrameTime: TimeInterval?
+
+        for (index, step) in steps.enumerated() {
+            await MainActor.run { onStage("Frame \(index + 1) of \(steps.count)") }
+            if step.automatic == false {
+                Self.applyExposure(ExposureSpec(seconds: step.seconds,
+                                                iso: step.iso,
+                                                bias: step.bias,
+                                                automatic: step.automatic),
+                                   to: device)
             }
             try await Task.sleep(nanoseconds: index == 0 ? 260_000_000 : 150_000_000)
 
+            let captureTime = MotionSampler.now()
             let payload = try await captureFrame(raw: wantRaw, flash: flashSetting.av)
+            if firstFrameTime == nil { firstFrameTime = MotionSampler.now() }
+
             let data = wantRaw ? payload.rawData : (payload.processedData ?? payload.rawData)
             guard let data else { throw CaptureError.emptyFrame }
 
@@ -585,32 +629,129 @@ final class CameraController: ObservableObject {
             try data.write(to: url, options: .atomic)
 
             let info = PhotoInfo.read(url: url)
-            let fallbackWidth = Int(device.activeFormat.formatDescription.dimensions.width)
+            let dimensions = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+            let motion = motionSampler.sample(at: captureTime)
             frames.append(CapturedFrame(url: url,
                                         isRaw: wantRaw,
                                         iso: (info?.iso).map { Float($0) } ?? device.iso,
-                                        exposureSeconds: info?.shutter ?? spec.seconds,
-                                        width: info?.width ?? fallbackWidth,
-                                        height: info?.height ?? Int(device.activeFormat.formatDescription.dimensions.height),
+                                        exposureSeconds: info?.shutter ?? step.seconds,
+                                        width: info?.width ?? Int(dimensions.width),
+                                        height: info?.height ?? Int(dimensions.height),
                                         focalLengthMM: info?.focalLength ?? 0,
                                         lensName: device.localizedName,
-                                        exposureBias: spec.bias))
+                                        exposureBias: step.bias,
+                                        motionScore: motion?.angularSpeed ?? 0,
+                                        timestamp: captureTime))
         }
 
         guard frames.isEmpty == false else { throw CaptureError.emptyFrame }
 
+        if let firstFrameTime {
+            let lag = Int((firstFrameTime - pressTime) * 1000)
+            await MainActor.run { self.shutterLagMilliseconds = lag }
+        }
+        if let latest = motionSampler.latest() {
+            await MainActor.run { self.latestMotion = latest }
+        }
+
         let note: String?
         if frames.count > 1 {
-            note = "Merged \(frames.count) frames on this iPhone."
+            note = "\(frames.count) frames · \(Format.shutter(steps[0].seconds)) · \(mode.durationText(baseSeconds: base))"
         } else {
             note = nil
         }
 
         return CaptureBundle(frames: frames,
                              referenceIndex: referenceIndex,
-                             usedNightStack: plan == .night && frames.count > 1,
-                             usedHDRStack: plan == .hdr && frames.count > 1,
-                             note: note)
+                             usedNightStack: mode.merge == .mean,
+                             usedHDRStack: mode.merge == .fuse,
+                             note: note,
+                             mode: mode)
+    }
+
+    /// Kept for the older call sites: a plan maps to a mode.
+    func capture(plan: CapturePlan, useRaw: Bool, onStage: @escaping (String) -> Void) async throws -> CaptureBundle {
+        let mode: CaptureMode
+        switch plan {
+        case .single: mode = .photo
+        case .hdr: mode = .brightNight
+        case .night: mode = .night
+        }
+        return try await capture(mode: mode, useRaw: useRaw, onStage: onStage)
+    }
+
+    /// Three stills, keep the sharpest. Off by default; the score is real.
+    func captureBestShot(useRaw: Bool, onStage: @escaping (String) -> Void) async throws -> CaptureBundle {
+        var best: CaptureBundle?
+        var bestScore = -1.0
+        for index in 0..<3 {
+            await MainActor.run { onStage("Best shot \(index + 1) of 3") }
+            let bundle = try await capture(mode: .photo, useRaw: useRaw) { _ in }
+            guard let frame = bundle.frames.first else { continue }
+            let score = Sharpness.score(url: frame.url)
+            if score > bestScore {
+                bestScore = score
+                best = bundle
+            }
+            // Let the main queue clear the capture flag before the next frame.
+            try? await Task.sleep(nanoseconds: 80_000_000)
+        }
+        guard let best else { throw CaptureError.emptyFrame }
+        return best
+    }
+
+    /// One frame for the intervalometer.
+    func captureIntervalFrame() async throws -> CaptureBundle {
+        try await capture(mode: .photo, useRaw: true) { _ in }
+    }
+
+    /// Dark frames for calibration. The user covers the lens first.
+    func captureCalibrationDark(iso: Float, count: Int) async throws -> [URL] {
+        guard let device, session.isRunning else { throw CaptureError.notReady }
+        guard isCapturing == false else { throw CaptureError.notReady }
+        await MainActor.run { self.isCapturing = true }
+        defer {
+            restoreAutoExposure()
+            unlockForConfigurationQuietly()
+            DispatchQueue.main.async { self.isCapturing = false }
+        }
+
+        let seconds = max(device.activeFormat.minExposureDuration.seconds, 1.0 / 30.0)
+        Self.applyExposure(ExposureSpec(seconds: seconds, iso: iso, bias: 0, automatic: false), to: device)
+        try await Task.sleep(nanoseconds: 350_000_000)
+
+        var urls: [URL] = []
+        for index in 0..<max(1, count) {
+            let payload = try await captureFrame(raw: true, flash: .off)
+            guard let data = payload.rawData else { throw CaptureError.emptyFrame }
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("luma-dark-\(index)-\(UUID().uuidString).dng")
+            try data.write(to: url, options: .atomic)
+            urls.append(url)
+        }
+        return urls
+    }
+
+    /// One flat frame. The user points at a white wall or paper first.
+    func captureCalibrationFlat() async throws -> URL {
+        guard let device, session.isRunning else { throw CaptureError.notReady }
+        guard isCapturing == false else { throw CaptureError.notReady }
+        await MainActor.run { self.isCapturing = true }
+        defer {
+            restoreAutoExposure()
+            unlockForConfigurationQuietly()
+            DispatchQueue.main.async { self.isCapturing = false }
+        }
+
+        restoreAutoExposure()
+        try await Task.sleep(nanoseconds: 450_000_000)
+        _ = device
+        let payload = try await captureFrame(raw: true, flash: .off)
+        guard let data = payload.rawData else { throw CaptureError.emptyFrame }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("luma-flat-\(UUID().uuidString).dng")
+        try data.write(to: url, options: .atomic)
+        return url
     }
 
     private func captureFrame(raw: Bool, flash: AVCaptureDevice.FlashMode) async throws -> PhotoCaptureDelegate.FramePayload {
@@ -648,7 +789,7 @@ final class CameraController: ObservableObject {
         return settings
     }
 
-    /// Lock focus and white balance so a bracket stays registered.
+    /// Lock focus and white balance so a bracket stays registered, and return an error if it cannot.
     private func prepareForBracket(device: AVCaptureDevice) -> Error? {
         do {
             try device.lockForConfiguration()
@@ -693,46 +834,6 @@ final class CameraController: ObservableObject {
 
     // MARK: - Bracket maths
 
-    private static func exposureSpecs(for plan: CapturePlan, device: AVCaptureDevice) -> [ExposureSpec] {
-        let format = device.activeFormat
-        let minSeconds = format.minExposureDuration.seconds
-        let maxSeconds = min(format.maxExposureDuration.seconds, 1.0)
-        let current = device.exposureDuration.seconds
-        let base = min(max(current > 0 ? current : 1.0 / 120.0, 1.0 / 500.0), 1.0 / 40.0)
-        let iso = max(format.minISO, min(device.iso, 800))
-
-        switch plan {
-        case .single:
-            return [ExposureSpec(seconds: current, iso: device.iso, bias: 0, automatic: true)]
-        case .hdr:
-            let durations = [base * 4, base, base * 0.3]
-            return durations.enumerated().map { index, seconds in
-                ExposureSpec(seconds: min(max(seconds, minSeconds), maxSeconds),
-                             iso: iso,
-                             bias: index == 0 ? 2 : (index == 2 ? -1.7 : 0),
-                             automatic: false)
-            }
-        case .night:
-            // Every frame gets the same exposure, so a mean stack is honest
-            // and does not shift brightness or create ghosting by design.
-            let count = 5
-            let longest = min(max(base * 8, 0.10), maxSeconds)
-            let seconds = max(minSeconds, longest)
-            let nightISO = max(format.minISO, min(iso, 640))
-            return (0..<count).map { _ in
-                ExposureSpec(seconds: seconds, iso: nightISO, bias: 0, automatic: false)
-            }
-        }
-    }
-
-    private static func referenceIndex(for plan: CapturePlan, count: Int) -> Int {
-        switch plan {
-        case .single: 0
-        case .hdr: min(count - 1, max(0, 1))
-        case .night: 0
-        }
-    }
-
     private static func applyExposure(_ spec: ExposureSpec, to device: AVCaptureDevice) {
         do {
             try device.lockForConfiguration()
@@ -758,10 +859,28 @@ final class CameraController: ObservableObject {
             guard let self, let device = self.device else { return }
             self.liveISO = device.iso
             self.liveShutter = device.exposureDuration.seconds
+            self.latestMotion = self.motionSampler.latest()
         }
         pollTimer?.tolerance = 0.2
     }
 
     /// The dimensions actually requested for the processed path.
     var processedDimensions: CMVideoDimensions { maxDimensions }
+
+    var currentLensZoom: Double {
+        lenses.first(where: { $0.id == selectedLensID })?.displayZoom ?? 1
+    }
+
+    var currentLensID: String { selectedLensID }
+
+    func refreshBudget() {
+        budget = DeviceBudget.measure()
+    }
+
+    func setOverlay(_ overlay: CinemaOverlay) {
+        analyzer.setOverlay(overlay)
+        if overlay == .off {
+            overlayImage = nil
+        }
+    }
 }
