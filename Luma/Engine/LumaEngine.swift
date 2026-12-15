@@ -7,10 +7,11 @@ import UniformTypeIdentifiers
 
 /// Luma's own photo engine.
 ///
-/// Stages, in order: decode the frame to linear, align every frame to the
-/// reference, merge (exposure fusion for HDR, mean stack for night), apply white
-/// balance, tone map with a filmic curve, denoise with an edge-aware filter tuned
-/// by ISO, add multi-scale detail with an edge mask and a halo guard, apply the
+/// Stages, in order: read the Bayer frame and demosaic it ourselves, subtract
+/// the dark bias, align every frame to the reference, merge in tiles (mean,
+/// fusion, lighten or star stack), correct the flat field, apply white balance,
+/// tone map with region curves, denoise with an edge-aware filter tuned by ISO
+/// and lens, add multi-scale detail with a halo guard, protect skin, apply the
 /// look, then encode 10-bit Display P3 once.
 ///
 /// The heavy work runs on the GPU. The caller runs this off the main thread and
@@ -28,11 +29,19 @@ final class LumaEngine {
     private let kernels: Kernels?
 
     struct Kernels {
+        let demosaic: MTLComputePipelineState
+        let flat: MTLComputePipelineState
         let denoise: MTLComputePipelineState
         let fuse: MTLComputePipelineState
         let stack: MTLComputePipelineState
+        let stack4: MTLComputePipelineState
+        let stack3: MTLComputePipelineState
+        let combine: MTLComputePipelineState
+        let lighten: MTLComputePipelineState
+        let copy: MTLComputePipelineState
         let tonemap: MTLComputePipelineState
         let detail: MTLComputePipelineState
+        let skin: MTLComputePipelineState
     }
 
     enum EngineError: LocalizedError {
@@ -55,7 +64,6 @@ final class LumaEngine {
         commandQueue = metalDevice?.makeCommandQueue()
         var options: [CIContextOption: Any] = [:]
         options[.workingColorSpace] = linearSpace
-        options[.workingFormat] = NSNumber(value: CIFormat.RGBAh.rawValue)
         options[.cacheIntermediates] = false
         if let metalDevice {
             context = CIContext(mtlDevice: metalDevice, options: options)
@@ -66,22 +74,37 @@ final class LumaEngine {
     }
 
     private static func loadKernels(device: MTLDevice?) -> Kernels? {
-        guard let device,
-              let library = try? device.makeDefaultLibrary(),
-              let denoise = library.makeFunction(name: "luma_denoise"),
-              let fuse = library.makeFunction(name: "luma_fuse"),
-              let stack = library.makeFunction(name: "luma_stack"),
-              let tonemap = library.makeFunction(name: "luma_tonemap"),
-              let detail = library.makeFunction(name: "luma_detail") else { return nil }
-        do {
-            return Kernels(denoise: try device.makeComputePipelineState(function: denoise),
-                           fuse: try device.makeComputePipelineState(function: fuse),
-                           stack: try device.makeComputePipelineState(function: stack),
-                           tonemap: try device.makeComputePipelineState(function: tonemap),
-                           detail: try device.makeComputePipelineState(function: detail))
-        } catch {
-            return nil
+        guard let device, let library = try? device.makeDefaultLibrary() else { return nil }
+        func pipeline(_ name: String) -> MTLComputePipelineState? {
+            guard let function = library.makeFunction(name: name) else { return nil }
+            return try? device.makeComputePipelineState(function: function)
         }
+        guard let demosaic = pipeline("luma_demosaic"),
+              let flat = pipeline("luma_flat_field"),
+              let denoise = pipeline("luma_denoise"),
+              let fuse = pipeline("luma_fuse"),
+              let stack = pipeline("luma_stack"),
+              let stack4 = pipeline("luma_stack4"),
+              let stack3 = pipeline("luma_stack3"),
+              let combine = pipeline("luma_combine"),
+              let lighten = pipeline("luma_lighten"),
+              let copy = pipeline("luma_copy"),
+              let tonemap = pipeline("luma_tonemap"),
+              let detail = pipeline("luma_detail"),
+              let skin = pipeline("luma_skin") else { return nil }
+        return Kernels(demosaic: demosaic,
+                       flat: flat,
+                       denoise: denoise,
+                       fuse: fuse,
+                       stack: stack,
+                       stack4: stack4,
+                       stack3: stack3,
+                       combine: combine,
+                       lighten: lighten,
+                       copy: copy,
+                       tonemap: tonemap,
+                       detail: detail,
+                       skin: skin)
     }
 
     // MARK: - Develop
@@ -90,10 +113,18 @@ final class LumaEngine {
         var bundle: CaptureBundle
         var look: Look
         var denoise: Double
+        var detail: Double = 0.5
         var hdrEnabled: Bool
         var nightEnabled: Bool
         var manualKelvin: Int?
         var outputURL: URL
+        var mode: CaptureMode = .photo
+        var lensID: String = ""
+        var lensZoom: Double = 1
+        var tuning: LensTuning?
+        var calibration = CalibrationSnapshot()
+        var skinProtect: Bool = true
+        var budget = DeviceBudget()
     }
 
     func develop(_ request: Request, report: (Double, String) -> Void) throws -> DevelopedPhoto {
@@ -101,82 +132,121 @@ final class LumaEngine {
         let bundle = request.bundle
         guard bundle.frames.isEmpty == false else { throw EngineError.decodeFailed }
 
-        report(0.04, "Reading RAW")
+        report(0.03, "Reading RAW")
         let referenceIndex = min(max(bundle.referenceIndex, 0), bundle.frames.count - 1)
         let referenceFrame = bundle.frames[referenceIndex]
-        guard let decoded = RawDeveloper.develop(url: referenceFrame.url, options: .init()) else {
+
+        var decoded: [(image: CIImage, source: String, own: Bool)] = []
+        for frame in bundle.frames {
+            if let own = ownDevelop(url: frame.url, calibration: request.calibration) {
+                decoded.append(own)
+            } else if let fallback = RawDeveloper.develop(url: frame.url, options: .init()) {
+                decoded.append((decodeOrientation(fallback), fallback.source, false))
+            }
+        }
+        guard decoded.count == bundle.frames.count, decoded.isEmpty == false else {
             throw EngineError.decodeFailed
         }
-        var reference = decodeOrientation(decoded)
 
-        let usableKernels = kernels
-        let isMultiFrame = bundle.frames.count > 1
+        var reference = decoded[referenceIndex].image
+        var sourceNote = decoded[referenceIndex].source
+        let ownCount = decoded.filter { $0.own }.count
+        if ownCount == decoded.count, decoded.count > 1 {
+            sourceNote = "Luma demosaic and merge, \(decoded.count) frames"
+        } else if ownCount == 0, decoded.count > 1 {
+            sourceNote += " · system demosaic, Luma merge"
+        }
+
+        // A very large frame is scaled down only when the phone cannot hold it.
+        let budgetPixels = max(1_000_000, request.budget.maxPixels)
+        if Int(reference.extent.width * reference.extent.height) > budgetPixels {
+            let scale = sqrt(Double(budgetPixels) / Double(reference.extent.width * reference.extent.height))
+            let transform = CGAffineTransform(scaleX: CGFloat(scale), y: CGFloat(scale))
+            decoded = decoded.map { ($0.image.transformed(by: transform), $0.source, $0.own) }
+            reference = decoded[referenceIndex].image
+            sourceNote += String(format: " · scaled to %.1f MP for memory", Double(budgetPixels) / 1_000_000)
+        }
+
+        let tuning = request.tuning ?? LensTuning.standard(lensID: request.lensID, displayZoom: request.lensZoom)
+        let mode = effectiveMerge(request: request)
         var merged = false
-        var mergeNote: String? = nil
-        var sourceNote = decoded.source
+        var mergeNote: String?
 
-        if isMultiFrame, let usableKernels {
-            report(0.16, "Aligning \(bundle.frames.count) frames")
+        if decoded.count > 1, mode != .single, let kernels {
+            report(0.14, "Aligning \(decoded.count) frames")
             var aligned: [CIImage] = []
-            var confidences: [Double] = []
+            var rejected = 0
             let referencePlane = FrameAligner.lumaPlane(from: reference, context: context)
-            for (index, frame) in bundle.frames.enumerated() {
-                guard let developed = RawDeveloper.develop(url: frame.url, options: .init()) else { continue }
-                var image = decodeOrientation(developed)
+            for (index, frame) in decoded.enumerated() {
+                var image = frame.image
                 if index != referenceIndex, let referencePlane,
                    let targetPlane = FrameAligner.lumaPlane(from: image, context: context) {
                     let shift = FrameAligner.estimateShift(reference: referencePlane, target: targetPlane)
-                    confidences.append(shift.confidence)
                     if shift.confidence > 0.15 {
                         let scaleX = reference.extent.width / CGFloat(max(referencePlane.width, 1))
                         let scaleY = reference.extent.height / CGFloat(max(referencePlane.height, 1))
                         image = image.transformed(by: CGAffineTransform(translationX: -CGFloat(shift.dx) * scaleX,
                                                                         y: -CGFloat(shift.dy) * scaleY))
+                    } else {
+                        rejected += 1
                     }
                 }
                 aligned.append(image.oriented(.up))
             }
 
             if aligned.count >= 2 {
-                report(0.34, "Merging")
-                reference = merge(aligned,
-                                  referenceIndex: referenceIndex,
-                                  hdr: bundle.usedHDRStack && request.hdrEnabled,
-                                  night: bundle.usedNightStack && request.nightEnabled,
-                                  kernels: usableKernels,
-                                  note: &mergeNote)
-                merged = mergeNote != nil
-                if let mergeNote {
-                    sourceNote = "\(decoded.source) · \(mergeNote)"
+                report(0.30, mergeStage(mode))
+                let ceiling = max(192 * 1024 * 1024, Int(ProcessInfo.processInfo.physicalMemory) / 4)
+                if let result = mergeTiled(aligned, mode: mode, extent: reference.extent.integral, ceiling: ceiling, kernels: kernels) {
+                    reference = result.image
+                    mergeNote = result.note
+                    merged = true
+                    sourceNote = "\(sourceNote) · \(result.note)"
+                } else {
+                    mergeNote = "Single frame: the merge could not run on this iPhone."
+                    sourceNote = "\(sourceNote) · \(mergeNote ?? "")"
                 }
-                if confidences.contains(where: { $0 < 0.15 }), aligned.count > 1 {
-                    sourceNote += " · one frame moved too far to align"
+                if rejected > 0 {
+                    sourceNote += " · \(rejected) frame\(rejected == 1 ? "" : "s") moved too far to align"
                 }
             }
-        } else if isMultiFrame {
-            mergeNote = "Merged the best single frame: this iPhone cannot run the merge kernels."
-            sourceNote = "\(decoded.source) · \(mergeNote ?? "")"
+        } else if decoded.count > 1 {
+            mergeNote = "Single frame: this iPhone cannot run the merge kernels."
+            sourceNote = "\(sourceNote) · \(mergeNote ?? "")"
         }
 
-        report(0.46, "White balance")
+        if let kernels, request.calibration.flat != nil {
+            report(0.44, "Correcting the lens shading")
+            reference = applyFlat(reference, calibration: request.calibration, kernels: kernels)
+            sourceNote += " · flat field"
+        }
+
+        report(0.50, "White balance")
         if let kelvin = request.manualKelvin, kelvin > 0 {
             reference = applyWhiteBalance(reference, kelvin: Double(kelvin))
         }
 
-        report(0.56, "Tone mapping")
-        reference = toneMap(reference, look: request.look, kernels: usableKernels)
+        report(0.58, "Tone mapping")
+        reference = toneMap(reference, look: request.look, mode: request.mode, tuning: tuning,
+                            skinProtect: request.skinProtect, kernels: kernels)
 
-        report(0.68, "Removing noise")
+        report(0.70, "Removing noise")
         let iso = referenceFrame.iso
         reference = denoise(reference,
-                            strength: request.denoise,
+                            strength: request.denoise * tuning.denoiseScale,
                             iso: iso,
-                            kernels: usableKernels)
+                            starProtect: mode == .star,
+                            kernels: kernels)
 
         report(0.80, "Adding detail")
-        reference = addDetail(reference, kernels: usableKernels)
+        reference = addDetail(reference, amount: request.detail * tuning.detailAmount, kernels: kernels)
 
-        report(0.88, "Applying \(request.look.title.lowercased()) look")
+        if request.skinProtect, let kernels {
+            report(0.85, "Protecting skin tones")
+            reference = protectSkin(reference, kernels: kernels)
+        }
+
+        report(0.89, "Applying \(request.look.title.lowercased()) look")
         reference = applyLook(reference, look: request.look)
 
         report(0.93, "Encoding Display P3")
@@ -189,7 +259,7 @@ final class LumaEngine {
             throw EngineError.encodeFailed
         }
 
-        try writeHEIF(cgImage, to: request.outputURL, frame: referenceFrame)
+        try writeHEIF(cgImage, to: request.outputURL, frame: referenceFrame, mode: request.mode)
 
         let thumbnail = makeThumbnail(cgImage)
         let milliseconds = Int(Date().timeIntervalSince(start) * 1000)
@@ -205,12 +275,230 @@ final class LumaEngine {
                               thumbnail: thumbnail)
     }
 
+    private func effectiveMerge(request: Request) -> MergeKind {
+        switch request.mode.merge {
+        case .single:
+            return .single
+        case .fuse:
+            return request.hdrEnabled ? .fuse : .mean
+        case .mean:
+            return request.nightEnabled ? .mean : .single
+        case .star, .lighten:
+            return request.mode.merge
+        }
+    }
+
+    private func mergeStage(_ mode: MergeKind) -> String {
+        switch mode {
+        case .mean: "Averaging frames"
+        case .star: "Stacking stars"
+        case .lighten: "Collecting light"
+        case .fuse: "Fusing exposures"
+        case .single: "Merging"
+        }
+    }
+
+    // MARK: - Own RAW path
+
+    private func ownDevelop(url: URL, calibration: CalibrationSnapshot) -> (image: CIImage, source: String, own: Bool)? {
+        guard let kernels, let bayer = DNGReader.read(url: url) else { return nil }
+        guard let raw = makeRawTexture(bayer),
+              let bias = makeBiasTexture(calibration),
+              let output = makeTexture(width: bayer.width, height: bayer.height) else { return nil }
+
+        var cfa = Int32(bayer.cfa)
+        var black = SIMD4<Float>(bayer.black[0], bayer.black[1], bayer.black[2], bayer.black[3])
+        var white = bayer.white
+        var wb = SIMD3<Float>(bayer.neutral.0, bayer.neutral.1, bayer.neutral.2)
+        var biasStrength: Float = calibration.bias == nil ? 0 : 1
+
+        do {
+            try dispatch(kernels.demosaic, width: bayer.width, height: bayer.height) { encoder in
+                encoder.setTexture(raw, index: 0)
+                encoder.setTexture(output, index: 1)
+                encoder.setTexture(bias, index: 2)
+                encoder.setBytes(&cfa, length: MemoryLayout<Int32>.size, index: 0)
+                encoder.setBytes(&black, length: MemoryLayout<SIMD4<Float>>.size, index: 1)
+                encoder.setBytes(&white, length: MemoryLayout<Float>.size, index: 2)
+                encoder.setBytes(&wb, length: MemoryLayout<SIMD3<Float>>.size, index: 3)
+                encoder.setBytes(&biasStrength, length: MemoryLayout<Float>.size, index: 4)
+            }
+        } catch {
+            return nil
+        }
+
+        guard var image = CIImage(mtlTexture: output, options: [.colorSpace: linearSpace]) else { return nil }
+        let orientation = RawDeveloper.exifOrientation(url: url)
+        if [5, 6, 7, 8].contains(orientation),
+           image.extent.width > image.extent.height,
+           let value = CGImagePropertyOrientation(rawValue: UInt32(orientation)) {
+            image = image.oriented(value)
+        }
+        let megapixels = Double(bayer.width * bayer.height) / 1_000_000
+        return (image, String(format: "Luma demosaic, %.1f MP", megapixels), true)
+    }
+
+    // MARK: - Merge
+
+    private func mergeTiled(_ images: [CIImage],
+                            mode: MergeKind,
+                            extent: CGRect,
+                            ceiling: Int,
+                            kernels: Kernels) -> (image: CIImage, note: String)? {
+        let width = Int(extent.width.rounded())
+        let height = Int(extent.height.rounded())
+        guard width > 0, height > 0, let output = makeTexture(width: width, height: height) else { return nil }
+        let tiles = TilePlanner.plan(width: width, height: height, frames: images.count, ceiling: ceiling)
+        guard tiles.isEmpty == false else { return nil }
+
+        for tile in tiles {
+            let rect = CGRect(x: tile.x, y: tile.y, width: tile.width, height: tile.height)
+            var inputs: [MTLTexture] = []
+            for image in images {
+                guard let texture = renderTile(image, rect: rect) else { return nil }
+                inputs.append(texture)
+            }
+            let offset = SIMD2<Int32>(Int32(tile.x), Int32(tile.y))
+
+            do {
+                switch mode {
+                case .mean, .star:
+                    try mergeMean(inputs: inputs, output: output, tile: tile, offset: offset, kernels: kernels)
+                case .lighten:
+                    try mergeLighten(inputs: inputs, output: output, tile: tile, offset: offset, kernels: kernels)
+                case .fuse:
+                    guard inputs.count >= 3 else { return nil }
+                    try dispatch(kernels.fuse, width: tile.width, height: tile.height) { encoder in
+                        encoder.setTexture(inputs[0], index: 0)
+                        encoder.setTexture(inputs[1], index: 1)
+                        encoder.setTexture(inputs[2], index: 2)
+                        encoder.setTexture(output, index: 3)
+                        var contrastPower: Float = 1.4
+                        var saturationPower: Float = 1.1
+                        var exposurePower: Float = 2.6
+                        var tileOffset = offset
+                        encoder.setBytes(&contrastPower, length: MemoryLayout<Float>.size, index: 0)
+                        encoder.setBytes(&saturationPower, length: MemoryLayout<Float>.size, index: 1)
+                        encoder.setBytes(&exposurePower, length: MemoryLayout<Float>.size, index: 2)
+                        encoder.setBytes(&tileOffset, length: MemoryLayout<SIMD2<Int32>>.size, index: 3)
+                    }
+                case .single:
+                    try dispatch(kernels.copy, width: tile.width, height: tile.height) { encoder in
+                        encoder.setTexture(inputs[0], index: 0)
+                        encoder.setTexture(output, index: 1)
+                        var tileOffset = offset
+                        encoder.setBytes(&tileOffset, length: MemoryLayout<SIMD2<Int32>>.size, index: 0)
+                    }
+                }
+            } catch {
+                return nil
+            }
+        }
+
+        guard let image = CIImage(mtlTexture: output, options: [.colorSpace: linearSpace])?.cropped(to: extent) else {
+            return nil
+        }
+        let note: String
+        switch mode {
+        case .mean: note = "Mean stack of \(images.count) frames, aligned"
+        case .star: note = "Star stack of \(images.count) frames, dark-subtracted"
+        case .lighten: note = "Lighten stack of \(images.count) frames"
+        case .fuse: note = "Exposure fusion of \(images.count) frames, aligned"
+        case .single: note = "Single frame"
+        }
+        return (image, note)
+    }
+
+    private func mergeMean(inputs: [MTLTexture],
+                           output: MTLTexture,
+                           tile: TilePlanner.Tile,
+                           offset: SIMD2<Int32>,
+                           kernels: Kernels) throws {
+        if inputs.count <= 5 {
+            try dispatch(kernels.stack, width: tile.width, height: tile.height) { encoder in
+                for index in 0..<5 {
+                    encoder.setTexture(inputs[min(index, inputs.count - 1)], index: index)
+                }
+                encoder.setTexture(output, index: 5)
+                var count = Int32(inputs.count)
+                var tileOffset = offset
+                encoder.setBytes(&count, length: MemoryLayout<Int32>.size, index: 0)
+                encoder.setBytes(&tileOffset, length: MemoryLayout<SIMD2<Int32>>.size, index: 1)
+            }
+            return
+        }
+
+        // Six or seven frames: mean of the first four, mean of the rest, then a
+        // weighted combine. That is an exact mean, not an exponential one.
+        guard let first = makeTexture(width: tile.width, height: tile.height),
+              let second = makeTexture(width: tile.width, height: tile.height) else {
+            throw EngineError.gpuUnavailable
+        }
+        let firstCount = 4
+        let restCount = inputs.count - firstCount
+        try dispatch(kernels.stack4, width: tile.width, height: tile.height) { encoder in
+            for index in 0..<4 { encoder.setTexture(inputs[index], index: index) }
+            encoder.setTexture(first, index: 4)
+            var count = Int32(firstCount)
+            var zero = SIMD2<Int32>(0, 0)
+            encoder.setBytes(&count, length: MemoryLayout<Int32>.size, index: 0)
+            encoder.setBytes(&zero, length: MemoryLayout<SIMD2<Int32>>.size, index: 1)
+        }
+        try dispatch(kernels.stack3, width: tile.width, height: tile.height) { encoder in
+            for index in 0..<3 {
+                encoder.setTexture(inputs[firstCount + min(index, restCount - 1)], index: index)
+            }
+            encoder.setTexture(second, index: 3)
+            var count = Int32(restCount)
+            var zero = SIMD2<Int32>(0, 0)
+            encoder.setBytes(&count, length: MemoryLayout<Int32>.size, index: 0)
+            encoder.setBytes(&zero, length: MemoryLayout<SIMD2<Int32>>.size, index: 1)
+        }
+        try dispatch(kernels.combine, width: tile.width, height: tile.height) { encoder in
+            encoder.setTexture(first, index: 0)
+            encoder.setTexture(second, index: 1)
+            encoder.setTexture(output, index: 2)
+            var weightA = Float(firstCount)
+            var weightB = Float(restCount)
+            var tileOffset = offset
+            encoder.setBytes(&weightA, length: MemoryLayout<Float>.size, index: 0)
+            encoder.setBytes(&weightB, length: MemoryLayout<Float>.size, index: 1)
+            encoder.setBytes(&tileOffset, length: MemoryLayout<SIMD2<Int32>>.size, index: 2)
+        }
+    }
+
+    private func mergeLighten(inputs: [MTLTexture],
+                              output: MTLTexture,
+                              tile: TilePlanner.Tile,
+                              offset: SIMD2<Int32>,
+                              kernels: Kernels) throws {
+        var accumulator = inputs[0]
+        for index in 1..<inputs.count {
+            guard let next = makeTexture(width: tile.width, height: tile.height) else {
+                throw EngineError.gpuUnavailable
+            }
+            try dispatch(kernels.lighten, width: tile.width, height: tile.height) { encoder in
+                encoder.setTexture(accumulator, index: 0)
+                encoder.setTexture(inputs[index], index: 1)
+                encoder.setTexture(next, index: 2)
+                var zero = SIMD2<Int32>(0, 0)
+                encoder.setBytes(&zero, length: MemoryLayout<SIMD2<Int32>>.size, index: 0)
+            }
+            accumulator = next
+        }
+        try dispatch(kernels.copy, width: tile.width, height: tile.height) { encoder in
+            encoder.setTexture(accumulator, index: 0)
+            encoder.setTexture(output, index: 1)
+            var tileOffset = offset
+            encoder.setBytes(&tileOffset, length: MemoryLayout<SIMD2<Int32>>.size, index: 0)
+        }
+    }
+
     // MARK: - Stages
 
     private func decodeOrientation(_ decoded: RawDeveloper.Output) -> CIImage {
         var image = decoded.image
         if decoded.isRaw, decoded.orientation != 1, [5, 6, 7, 8].contains(decoded.orientation) {
-            // Only rotate when the decoder has left the frame in sensor orientation.
             let sensorIsLandscape = image.extent.width > image.extent.height
             if sensorIsLandscape, let orientation = CGImagePropertyOrientation(rawValue: UInt32(decoded.orientation)) {
                 image = image.oriented(orientation)
@@ -219,74 +507,28 @@ final class LumaEngine {
         return image
     }
 
-    private func merge(_ images: [CIImage], referenceIndex: Int, hdr: Bool, night: Bool, kernels: Kernels, note: inout String?) -> CIImage {
-        let reference = images[min(referenceIndex, images.count - 1)].oriented(.up)
-        let extent = reference.extent.integral
-
-        if night, images.count >= 2 {
-            note = "Mean stack of \(min(images.count, 5)) frames, aligned"
-            let count = min(images.count, 5)
-            var frames = images.prefix(5).map { $0.oriented(.up) }
-            while frames.count < 5 { frames.append(frames[frames.count - 1]) }
-            guard let a = render(frames[0], extent: extent),
-                  let b = render(frames[1], extent: extent),
-                  let c = render(frames[2], extent: extent),
-                  let d = render(frames[3], extent: extent),
-                  let e = render(frames[4], extent: extent),
-                  let output = makeTexture(width: Int(extent.width), height: Int(extent.height)) else {
-                note = "Single frame: the stack could not be prepared"
-                return reference
-            }
-            do {
-                var frameCount = Int32(count)
-                try dispatch(kernels.stack, width: output.width, height: output.height) { encoder in
-                    encoder.setTexture(a, index: 0)
-                    encoder.setTexture(b, index: 1)
-                    encoder.setTexture(c, index: 2)
-                    encoder.setTexture(d, index: 3)
-                    encoder.setTexture(e, index: 4)
-                    encoder.setTexture(output, index: 5)
-                    encoder.setBytes(&frameCount, length: MemoryLayout<Int32>.size, index: 0)
-                }
-                return CIImage(mtlTexture: output, options: [.colorSpace: linearSpace])?.cropped(to: extent) ?? reference
-            } catch {
-                note = "Single frame: the stack could not run"
-                return reference
-            }
+    private func applyFlat(_ image: CIImage, calibration: CalibrationSnapshot, kernels: Kernels) -> CIImage {
+        guard let flat = calibration.flat,
+              calibration.flatWidth > 0,
+              calibration.flatHeight > 0,
+              let gain = makeMapTexture(flat, width: calibration.flatWidth, height: calibration.flatHeight) else {
+            return image
         }
-
-        if hdr, images.count >= 3 {
-            note = "Exposure fusion of 3 frames, aligned"
-            let ordered = images.prefix(3).map { $0.oriented(.up) }
-            guard let a = render(ordered[0], extent: extent),
-                  let b = render(ordered[1], extent: extent),
-                  let c = render(ordered[2], extent: extent),
-                  let output = makeTexture(width: Int(extent.width), height: Int(extent.height)) else {
-                note = "Single frame: the bracket could not be prepared"
-                return reference
+        let extent = image.extent.integral
+        guard let input = render(image, extent: extent),
+              let output = makeTexture(width: Int(extent.width), height: Int(extent.height)) else { return image }
+        var colorGain = SIMD3<Float>(calibration.colorGain.0, calibration.colorGain.1, calibration.colorGain.2)
+        do {
+            try dispatch(kernels.flat, width: output.width, height: output.height) { encoder in
+                encoder.setTexture(input, index: 0)
+                encoder.setTexture(output, index: 1)
+                encoder.setTexture(gain, index: 2)
+                encoder.setBytes(&colorGain, length: MemoryLayout<SIMD3<Float>>.size, index: 0)
             }
-            do {
-                var contrastPower: Float = 1.4
-                var saturationPower: Float = 1.1
-                var exposurePower: Float = 2.6
-                try dispatch(kernels.fuse, width: output.width, height: output.height) { encoder in
-                    encoder.setTexture(a, index: 0)
-                    encoder.setTexture(b, index: 1)
-                    encoder.setTexture(c, index: 2)
-                    encoder.setTexture(output, index: 3)
-                    encoder.setBytes(&contrastPower, length: MemoryLayout<Float>.size, index: 0)
-                    encoder.setBytes(&saturationPower, length: MemoryLayout<Float>.size, index: 1)
-                    encoder.setBytes(&exposurePower, length: MemoryLayout<Float>.size, index: 2)
-                }
-                return CIImage(mtlTexture: output, options: [.colorSpace: linearSpace])?.cropped(to: extent) ?? reference
-            } catch {
-                note = "Single frame: the fusion could not run"
-                return reference
-            }
+        } catch {
+            return image
         }
-
-        note = nil
-        return reference
+        return CIImage(mtlTexture: output, options: [.colorSpace: linearSpace])?.cropped(to: extent) ?? image
     }
 
     private func applyWhiteBalance(_ image: CIImage, kelvin: Double) -> CIImage {
@@ -299,12 +541,15 @@ final class LumaEngine {
         return filter?.outputImage ?? image
     }
 
-    private func toneMap(_ image: CIImage, look: Look, kernels: Kernels?) -> CIImage {
+    private func toneMap(_ image: CIImage,
+                         look: Look,
+                         mode: CaptureMode,
+                         tuning: LensTuning,
+                         skinProtect: Bool,
+                         kernels: Kernels?) -> CIImage {
         guard let kernels else {
-            // Fallback path: no Metal library, so use Core Image's own curve.
-            let exposure = CIFilter(name: "CIExposureAdjust", parameters: [kCIInputImageKey: image, kCIInputEVKey: 0.0])
             let curve = CIFilter(name: "CIToneCurve")
-            curve?.setValue(exposure?.outputImage, forKey: kCIInputImageKey)
+            curve?.setValue(image, forKey: kCIInputImageKey)
             curve?.setValue(CIVector(x: 0.0, y: 0.0), forKey: "inputPoint0")
             curve?.setValue(CIVector(x: 0.25, y: 0.32), forKey: "inputPoint1")
             curve?.setValue(CIVector(x: 0.5, y: 0.6), forKey: "inputPoint2")
@@ -318,9 +563,17 @@ final class LumaEngine {
               let output = makeTexture(width: Int(extent.width), height: Int(extent.height)) else { return image }
         do {
             var exposure: Float = 1
-            var contrast: Float = Float(look.contrast)
-            var shadowLift: Float = look == .natural ? 0.6 : 0.25
+            var contrast = Float(look.contrast * tuning.contrast)
+            var shadowLift: Float
+            switch mode {
+            case .brightNight: shadowLift = 0.95
+            case .night, .nightPortrait, .astro: shadowLift = 0.55
+            default: shadowLift = look == .natural ? 0.6 : 0.25
+            }
             var whitePoint: Float = 1
+            var skyLift: Float = mode == .brightNight ? 0.7 : 0.45
+            var foliageLift: Float = 0.3
+            var skin: Float = skinProtect ? 0.8 : 0
             try dispatch(kernels.tonemap, width: output.width, height: output.height) { encoder in
                 encoder.setTexture(input, index: 0)
                 encoder.setTexture(output, index: 1)
@@ -328,6 +581,9 @@ final class LumaEngine {
                 encoder.setBytes(&contrast, length: MemoryLayout<Float>.size, index: 1)
                 encoder.setBytes(&shadowLift, length: MemoryLayout<Float>.size, index: 2)
                 encoder.setBytes(&whitePoint, length: MemoryLayout<Float>.size, index: 3)
+                encoder.setBytes(&skyLift, length: MemoryLayout<Float>.size, index: 4)
+                encoder.setBytes(&foliageLift, length: MemoryLayout<Float>.size, index: 5)
+                encoder.setBytes(&skin, length: MemoryLayout<Float>.size, index: 6)
             }
             return CIImage(mtlTexture: output, options: [.colorSpace: linearSpace])?.cropped(to: extent) ?? image
         } catch {
@@ -335,10 +591,13 @@ final class LumaEngine {
         }
     }
 
-    private func denoise(_ image: CIImage, strength: Double, iso: Float, kernels: Kernels?) -> CIImage {
+    private func denoise(_ image: CIImage,
+                         strength: Double,
+                         iso: Float,
+                         starProtect: Bool,
+                         kernels: Kernels?) -> CIImage {
         let clampedStrength = min(max(strength, 0), 1)
         guard clampedStrength > 0.03 else { return image }
-        // ISO drives the range sigma; the slider drives how many pixels are averaged.
         let isoFactor = min(max((Double(iso) - 60) / 3200, 0), 1)
         let sigmaRange = Float(0.028 + 0.055 * isoFactor + 0.02 * clampedStrength)
         let radius = Int((1 + 2 * clampedStrength).rounded())
@@ -362,6 +621,7 @@ final class LumaEngine {
                 var passes = Int32(radius)
                 var stepX = Int32(dx)
                 var stepY = Int32(dy)
+                var protect: Float = starProtect ? 0.85 : 0
                 try dispatch(kernels.denoise, width: output.width, height: output.height) { encoder in
                     encoder.setTexture(current, index: 0)
                     encoder.setTexture(output, index: 1)
@@ -370,6 +630,7 @@ final class LumaEngine {
                     encoder.setBytes(&passes, length: MemoryLayout<Int32>.size, index: 2)
                     encoder.setBytes(&stepX, length: MemoryLayout<Int32>.size, index: 3)
                     encoder.setBytes(&stepY, length: MemoryLayout<Int32>.size, index: 4)
+                    encoder.setBytes(&protect, length: MemoryLayout<Float>.size, index: 5)
                 }
             } catch {
                 return image
@@ -379,7 +640,7 @@ final class LumaEngine {
         return CIImage(mtlTexture: current, options: [.colorSpace: linearSpace])?.cropped(to: extent) ?? image
     }
 
-    private func addDetail(_ image: CIImage, kernels: Kernels?) -> CIImage {
+    private func addDetail(_ image: CIImage, amount: Double, kernels: Kernels?) -> CIImage {
         let extent = image.extent.integral
         guard extent.width > 8, extent.height > 8 else { return image }
         let unit = max(extent.width, extent.height) / 4000
@@ -398,8 +659,9 @@ final class LumaEngine {
               let coarseTexture = render(coarse, extent: extent),
               let output = makeTexture(width: Int(extent.width), height: Int(extent.height)) else { return image }
         do {
-            var amount: Float = 0.55
-            var micro: Float = 0.22
+            let clamped = min(max(amount, 0), 1)
+            var detailAmount = Float(0.35 + 0.55 * clamped)
+            var micro: Float = 0.18 + 0.12 * Float(clamped)
             var edge: Float = 0.012
             var halo: Float = 1.6
             try dispatch(kernels.detail, width: output.width, height: output.height) { encoder in
@@ -407,10 +669,27 @@ final class LumaEngine {
                 encoder.setTexture(fineTexture, index: 1)
                 encoder.setTexture(coarseTexture, index: 2)
                 encoder.setTexture(output, index: 3)
-                encoder.setBytes(&amount, length: MemoryLayout<Float>.size, index: 0)
+                encoder.setBytes(&detailAmount, length: MemoryLayout<Float>.size, index: 0)
                 encoder.setBytes(&micro, length: MemoryLayout<Float>.size, index: 1)
                 encoder.setBytes(&edge, length: MemoryLayout<Float>.size, index: 2)
                 encoder.setBytes(&halo, length: MemoryLayout<Float>.size, index: 3)
+            }
+            return CIImage(mtlTexture: output, options: [.colorSpace: linearSpace])?.cropped(to: extent) ?? image
+        } catch {
+            return image
+        }
+    }
+
+    private func protectSkin(_ image: CIImage, kernels: Kernels) -> CIImage {
+        let extent = image.extent.integral
+        guard let input = render(image, extent: extent),
+              let output = makeTexture(width: Int(extent.width), height: Int(extent.height)) else { return image }
+        var strength: Float = 0.85
+        do {
+            try dispatch(kernels.skin, width: output.width, height: output.height) { encoder in
+                encoder.setTexture(input, index: 0)
+                encoder.setTexture(output, index: 1)
+                encoder.setBytes(&strength, length: MemoryLayout<Float>.size, index: 0)
             }
             return CIImage(mtlTexture: output, options: [.colorSpace: linearSpace])?.cropped(to: extent) ?? image
         } catch {
@@ -434,7 +713,6 @@ final class LumaEngine {
                     "inputTargetNeutral": CIVector(x: 6500 + look.warmth, y: 0)
                 ])
             }
-            // A very light vignette, only on the punchier looks.
             if look == .standard || look == .vivid || look == .warm {
                 result = result.applyingFilter("CIVignette", parameters: [
                     kCIInputIntensityKey: 0.22,
@@ -458,6 +736,58 @@ final class LumaEngine {
         return device.makeTexture(descriptor: descriptor)
     }
 
+    private func makeRawTexture(_ frame: BayerFrame) -> MTLTexture? {
+        guard let device, frame.width > 0, frame.height > 0 else { return nil }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r16Uint,
+                                                                  width: frame.width,
+                                                                  height: frame.height,
+                                                                  mipmapped: false)
+        descriptor.usage = [.shaderRead]
+        descriptor.storageMode = .shared
+        guard let texture = device.makeTexture(descriptor: descriptor) else { return nil }
+        frame.pixels.withUnsafeBytes { bytes in
+            guard let base = bytes.baseAddress else { return }
+            texture.replace(region: MTLRegionMake2D(0, 0, frame.width, frame.height),
+                            mipmapLevel: 0,
+                            withBytes: base,
+                            bytesPerRow: frame.width * MemoryLayout<UInt16>.size)
+        }
+        return texture
+    }
+
+    private func makeMapTexture(_ values: [Float], width: Int, height: Int) -> MTLTexture? {
+        guard let device, width > 0, height > 0, values.count >= width * height else { return nil }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float,
+                                                                  width: width,
+                                                                  height: height,
+                                                                  mipmapped: false)
+        descriptor.usage = [.shaderRead]
+        descriptor.storageMode = .shared
+        guard let texture = device.makeTexture(descriptor: descriptor) else { return nil }
+        var half = [Float16](repeating: 0, count: width * height * 4)
+        for index in 0..<(width * height) {
+            half[index * 4] = Float16(values[index])
+            half[index * 4 + 1] = 0
+            half[index * 4 + 2] = 0
+            half[index * 4 + 3] = 1
+        }
+        half.withUnsafeBytes { bytes in
+            guard let base = bytes.baseAddress else { return }
+            texture.replace(region: MTLRegionMake2D(0, 0, width, height),
+                            mipmapLevel: 0,
+                            withBytes: base,
+                            bytesPerRow: width * 8)
+        }
+        return texture
+    }
+
+    private func makeBiasTexture(_ calibration: CalibrationSnapshot) -> MTLTexture? {
+        if let bias = calibration.bias, calibration.biasWidth > 0, calibration.biasHeight > 0 {
+            return makeMapTexture(bias, width: calibration.biasWidth, height: calibration.biasHeight)
+        }
+        return makeMapTexture([0], width: 1, height: 1)
+    }
+
     private func render(_ image: CIImage, extent: CGRect) -> MTLTexture? {
         let width = Int(extent.width.rounded())
         let height = Int(extent.height.rounded())
@@ -472,6 +802,12 @@ final class LumaEngine {
                        bounds: CGRect(x: 0, y: 0, width: width, height: height),
                        colorSpace: linearSpace)
         return texture
+    }
+
+    private func renderTile(_ image: CIImage, rect: CGRect) -> MTLTexture? {
+        let cropped = image.cropped(to: rect)
+            .transformed(by: CGAffineTransform(translationX: -rect.origin.x, y: -rect.origin.y))
+        return render(cropped, extent: CGRect(x: 0, y: 0, width: rect.width, height: rect.height))
     }
 
     private func dispatch(_ pipeline: MTLComputePipelineState,
@@ -494,7 +830,7 @@ final class LumaEngine {
 
     // MARK: - Encoding
 
-    private func writeHEIF(_ image: CGImage, to url: URL, frame: CapturedFrame) throws {
+    private func writeHEIF(_ image: CGImage, to url: URL, frame: CapturedFrame, mode: CaptureMode) throws {
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL,
                                                                 UTType.heic.identifier as CFString,
                                                                 1,
@@ -504,14 +840,15 @@ final class LumaEngine {
             kCGImagePropertyExifExposureTime: frame.exposureSeconds,
             kCGImagePropertyExifFocalLength: frame.focalLengthMM,
             kCGImagePropertyExifLensModel: frame.lensName,
-            kCGImagePropertyExifDateTimeOriginal: Self.exifDateString(Date())
+            kCGImagePropertyExifDateTimeOriginal: Self.exifDateString(Date()),
+            kCGImagePropertyExifUserComment: "Luma engine · \(mode.title)"
         ]
         let properties: [CFString: Any] = [
             kCGImagePropertyOrientation: 1,
             kCGImagePropertyColorModel: "RGB",
             kCGImagePropertyProfileName: "Display P3",
             kCGImagePropertyExifDictionary: exif,
-            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFSoftware: "Luma 1.0"],
+            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFSoftware: "Luma 1.0.1"],
             kCGImageDestinationLossyCompressionQuality: 1.0
         ]
         CGImageDestinationAddImage(destination, image, properties as CFDictionary)
