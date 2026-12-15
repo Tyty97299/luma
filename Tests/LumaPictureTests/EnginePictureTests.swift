@@ -1,9 +1,12 @@
 #if canImport(Metal)
+import XCTest
+import Foundation
 import Metal
 #if canImport(CoreImage)
 import CoreImage
 import CoreGraphics
 #endif
+@testable import LumaMath
 
 /// Light helpers shared by the kernel tests.
 func lumaRow(_ plane: Plane, row: Int) -> [Float] {
