@@ -123,14 +123,18 @@ struct CameraView: View {
                         .transition(.opacity)
                 }
 
-                VStack(spacing: 0) {
-                    topBar
-                    Spacer(minLength: 0)
-                    bottomBar
+                // With no camera access, the screen is one empty state:
+                // symbol, sentence and one button. The camera chrome stays out of it.
+                if permissions.cameraAllowed {
+                    VStack(spacing: 0) {
+                        topBar
+                        Spacer(minLength: 0)
+                        bottomBar
+                    }
+                    .padding(.horizontal, Theme.Space.screen)
+                    .padding(.top, Theme.Space.tight)
+                    .padding(.bottom, Theme.Space.small)
                 }
-                .padding(.horizontal, Theme.Space.screen)
-                .padding(.top, Theme.Space.tight)
-                .padding(.bottom, Theme.Space.small)
 
                 if let toast {
                     VStack {
@@ -217,7 +221,6 @@ struct CameraView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Settings")
-                .accessibilityValue(activeSheet?.rawValue ?? "none")
             }
 
             HStack(spacing: Theme.Space.tight) {
@@ -320,7 +323,7 @@ struct CameraView: View {
             }
             .padding(.horizontal, Theme.Space.tight)
             .padding(.vertical, Theme.Space.small)
-            .glassSurface(cornerRadius: 34, overDark: true)
+            .glassSurface(cornerRadius: 32, overDark: true)
         }
     }
 
@@ -397,12 +400,16 @@ struct CameraView: View {
             Text("Allow Camera for Luma in iPhone Settings.")
                 .font(.subheadline)
                 .foregroundStyle(Theme.textSecondary)
-            Button("Open Settings") {
+            Button {
                 Haptics.tap()
                 permissions.openSettings()
+            } label: {
+                Text("Open Settings")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, Theme.Space.large)
+                    .padding(.vertical, 12)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Theme.accent)
+            .buttonStyle(.lumaPrimary)
             .padding(.top, Theme.Space.tight)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -571,6 +578,13 @@ private struct ModeRail: View {
             .padding(.horizontal, 2)
         }
         .frame(height: 34)
+        .mask(
+            HStack(spacing: 0) {
+                Rectangle().fill(.black)
+                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: 28)
+            }
+        )
     }
 }
 

@@ -39,7 +39,7 @@ final class LumaUITests: XCTestCase {
         assertControl(settingsButton, "Launch: Settings button")
         XCTAssertFalse(app.staticTexts["permissions-title"].exists, "Permission card still covers the camera screen")
 
-        // Tap chrome controls first: each must work and switch the camera mode.
+        // Tap a chrome control first: it must work and must bring the faded chrome back.
         let proMode = app.buttons["Pro"]
         assertControl(proMode, "Launch: Pro mode button")
         proMode.tap()
@@ -105,8 +105,9 @@ final class LumaUITests: XCTestCase {
         reveal(waiting)
         assertOnScreen(waiting, "Compare: empty state")
         XCTAssertEqual(app.staticTexts["compare-empty-message"].exists, true, "Compare: empty Luma picker message missing")
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'No saved results yet'")).firstMatch.exists,
-                      "Compare: tuning log empty message missing")
+        let noSaved = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'No saved results yet'")).firstMatch
+        reveal(noSaved)
+        XCTAssertTrue(noSaved.exists, "Compare: tuning log empty message missing")
         takeScreenshot("07-compare-empty")
 
         compareDone.tap()
