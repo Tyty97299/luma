@@ -77,7 +77,7 @@ manual run with `publish = true`.
 
 Seven real kernels ran on synthetic frames: `luma_tonemap`, `luma_stack`,
 `luma_stack4`, `luma_stack3`, `luma_combine`, `luma_denoise`, `luma_detail`.
-All five checks passed.
+All five checks passed. Run 49452057779 gave the same numbers.
 
 - **Flat grey.** Camera-neutral grey at 5200 K (0.1979, 0.1800, 0.1651) through
   the real white balance gains is (0.18000, 0.18000, 0.18000); residual cast
@@ -134,6 +134,14 @@ All five checks passed.
 - Nothing about picture quality on real scenes: the frames are synthetic.
 - White balance is checked as gains maths only; the app applies it with
   `CIColorMatrix`.
+- The detail and edge checks build the fine and coarse layers with the bench's
+  own Gaussian (sigma 0.8 and 3.0), not CoreImage's `CIGaussianBlur` that the
+  engine uses for the detail stage; the sigmas match, the filter is not the
+  same code.
+- The bench holds copies of the engine's parameters (tone-map presets, denoise
+  radius and sigmaSpace, detail amounts). They were checked against
+  `LumaEngine.swift` when written, but nothing makes the engine and the bench
+  share them yet.
 
 ## Next
 
@@ -143,6 +151,11 @@ All five checks passed.
       (and no detail there), or a small bounded overshoot measured in the bench.
 - [ ] Extend the picture check: noisy frames through tone map and denoise, so
       `sigmaRange` and the denoise/tone-map order can be chosen by a number.
+- [ ] Share the engine parameters with the bench: move the tone-map presets,
+      denoise radius/sigmaSpace, detail amounts into `LumaMath`, and derive
+      `straightenDecision` from `shouldStraighten`, so one place decides. Mark
+      `HistogramAnalyzer`'s callbacks `@MainActor` so the main-thread contract
+      the controller relies on is checked by the compiler.
 - [ ] First measured run on the owner's iPhone with the harness on: engine time
       per stage, peak memory, thermal drift, dropped frames, and whether the
       straightened photo is level.

@@ -1,11 +1,13 @@
 # Compile audit — v1.0.x, pass 5
 
 **The app compiles, the maths tests pass and the picture check runs in CI with
-zero Swift compiler warnings.** Run 49451141335 (commit `8ec944c`, `macos-26`,
+zero Swift compiler warnings.** Run 49452057779 (commit `a361877`, `macos-26`,
 Xcode 26.6, iOS SDK 26.5) built the app with a main-actor `CameraController`,
 packed the unsigned IPA, and passed 67 maths tests, 3 CPU picture tests and 5
 kernel picture tests on the runner's Apple Paravirtual Metal device. No release
-or tag was created.
+or tag was created. The closing commit of this pass removes one dead test
+helper (`PictureReport.begin()`) and corrects this file and the roadmap; it
+changes no app code and ran green with the same 75 tests.
 
 ## CI results
 
@@ -20,8 +22,9 @@ or tag was created.
 | 49446422854 | ca7900b | push to main | success | docs only; final commit of pass 4 |
 | 49450368019 | 06e5349 | push to main | success | 75 tests with the picture target; zero compiler warnings |
 | 49451141335 | 8ec944c | push to main | success | picture report published as an annotation |
+| 49452057779 | a361877 | push to main | success | dark-ramp reading computed from the run; docs record run 47 |
 
-## Warnings, as run 49451141335 reports them
+## Warnings, as run 49452057779 reports them
 
 The xcodebuild log has **no Swift compiler warnings**. Annotations: 4.
 
@@ -111,11 +114,11 @@ The xcodebuild log has **no Swift compiler warnings**. Annotations: 4.
 
 ## Still open (limits, not compile errors)
 
-- `ShotPipeline` runs the engine in `Task.detached` with `LumaEngine.Request`
-  and `OriginalPhoto`-style reference types; valid under Swift 5 minimal
-  checking, would need `Sendable` work for Swift 6 language mode.
-- `LumaEngine.shared` is a non-Sendable singleton touched from that detached
-  task.
+- `ShotPipeline` (itself `@MainActor`) calls `Task.detached` with
+  `LumaEngine.Request` — a `CaptureBundle` whose frames carry codec data and a
+  non-`@Sendable` `(Double, String) -> Void` progress closure — and that task
+  touches the non-Sendable `LumaEngine.shared` singleton. Valid under Swift 5
+  minimal checking; Swift 6 language mode would need `Sendable` work there.
 - The denoise pass allocates one full-size texture per direction.
 - Memory is sampled per stage, not continuously.
 - Straightening resamples the merged frame once (CoreImage), so a tilted photo
@@ -123,11 +126,19 @@ The xcodebuild log has **no Swift compiler warnings**. Annotations: 4.
 - Shadow lift lifts pure black (measured 0.025 / 0.1086 / 0.095); change queued
   in the roadmap.
 - The detail halo guard zeroes the delta at a clean step; decision queued.
+- The bench holds copies of the engine's parameters (tone-map presets, denoise
+  radius and sigmaSpace, detail amounts) and blurs with its own Gaussian helper
+  instead of CoreImage's `CIGaussianBlur`; sharing the parameters is queued.
+- `HistogramAnalyzer`'s main-thread contract is a comment; `CameraController`
+  relies on it with `MainActor.assumeIsolated`. Marking the callbacks
+  `@MainActor` would let the compiler check it.
 
 ## Checks that ran
 
-- CI run 49451141335: 67 + 3 + 5 tests, Release build, metallib, IPA, picture
+- CI run 49452057779: 67 + 3 + 5 tests, Release build, metallib, IPA, picture
   report artifact and annotation.
+- CI run 49451141335: same 75 tests; first run with the picture report
+  published as an annotation.
 - Linux Swift 6.0.3: `swift test` — 67 maths tests and 3 CPU picture tests, 0
   failures; the Metal tests do not exist on Linux and are listed as not run.
 - `python3 Tools/tiling_check.py`: not re-run this pass (no tile change).

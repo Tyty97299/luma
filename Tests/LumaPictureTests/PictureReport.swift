@@ -13,13 +13,6 @@ enum PictureReport {
         ProcessInfo.processInfo.environment["LUMA_PICTURE_REPORT"] ?? "picture-report.md"
     }
 
-    /// Write the header once, so partial runs still read as a report.
-    static func begin() {
-        lock.lock()
-        defer { lock.unlock() }
-        startIfNeeded()
-    }
-
     /// Append one section. `text` is Markdown, without the heading.
     static func section(_ title: String, _ text: String) {
         lock.lock()
