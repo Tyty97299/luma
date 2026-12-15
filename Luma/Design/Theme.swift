@@ -138,7 +138,7 @@ struct WorkspaceGlass: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         Group {
             if #available(iOS 26.0, *), reduceTransparency == false, contrast != .increased {
-                content.glassEffect(.regular.tint(tint.opacity(tintAmount)).interactive(), in: shape)
+                content.glassEffect(.regular.tint(tint.opacity(tintAmount)), in: shape)
             } else if reduceTransparency {
                 content.background { shape.fill(overDark ? Color(hex: 0x14171C) : Theme.surface) }
             } else {
@@ -147,6 +147,7 @@ struct WorkspaceGlass: ViewModifier {
         }
         .overlay { edge(shape) }
         .clipShape(shape)
+        .contentShape(shape)
     }
 
     private func fill(_ shape: RoundedRectangle) -> some View {
