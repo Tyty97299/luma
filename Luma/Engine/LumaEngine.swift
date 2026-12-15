@@ -10,15 +10,19 @@ import UniformTypeIdentifiers
 ///
 /// Stages, in order: read the Bayer frame and demosaic it ourselves, subtract
 /// the dark bias, align every frame to the reference, merge in tiles (mean,
-/// fusion, lighten or star stack), correct the flat field, apply white balance,
-/// tone map with region curves, denoise with an edge-aware filter tuned by ISO
-/// and lens, add multi-scale detail with a halo guard, protect skin, apply the
-/// look, then encode 10-bit Display P3 once.
+/// fusion, lighten or star stack), apply white balance, tone map with region
+/// curves, denoise with an edge-aware filter tuned by ISO and lens, add
+/// multi-scale detail with a halo guard, protect skin, apply the look, then
+/// encode 10-bit Display P3 once.
 ///
 /// The heavy work runs on the GPU. The caller runs this off the main thread and
 /// receives progress through the report closure.
 final class LumaEngine {
     static let shared = LumaEngine()
+
+    /// Non-nil when one or more compute kernels failed to load. The app shows
+    /// this rather than silently running a degraded pipeline.
+    private(set) static var kernelReport: String?
 
     private let device: MTLDevice?
     private let commandQueue: MTLCommandQueue?
@@ -75,24 +79,50 @@ final class LumaEngine {
     }
 
     private static func loadKernels(device: MTLDevice?) -> Kernels? {
-        guard let device, let library = try? device.makeDefaultLibrary() else { return nil }
-        func pipeline(_ name: String) -> MTLComputePipelineState? {
-            guard let function = library.makeFunction(name: name) else { return nil }
-            return try? device.makeComputePipelineState(function: function)
+        guard let device else {
+            kernelReport = "No Metal device."
+            return nil
         }
-        guard let demosaic = pipeline("luma_demosaic"),
-              let flat = pipeline("luma_flat_field"),
-              let denoise = pipeline("luma_denoise"),
-              let fuse = pipeline("luma_fuse"),
-              let stack = pipeline("luma_stack"),
-              let stack4 = pipeline("luma_stack4"),
-              let stack3 = pipeline("luma_stack3"),
-              let combine = pipeline("luma_combine"),
-              let lighten = pipeline("luma_lighten"),
-              let copy = pipeline("luma_copy"),
-              let tonemap = pipeline("luma_tonemap"),
-              let detail = pipeline("luma_detail"),
-              let skin = pipeline("luma_skin") else { return nil }
+        guard let library = try? device.makeDefaultLibrary() else {
+            kernelReport = "default.metallib is not in the app bundle."
+            NSLog("Luma engine: %@", kernelReport ?? "")
+            return nil
+        }
+        var missing: [String] = []
+        func pipeline(_ name: String) -> MTLComputePipelineState? {
+            guard let function = library.makeFunction(name: name) else {
+                missing.append(name)
+                return nil
+            }
+            guard let state = try? device.makeComputePipelineState(function: function) else {
+                missing.append("\(name) (pipeline)")
+                return nil
+            }
+            return state
+        }
+        let demosaic = pipeline("luma_demosaic")
+        let flat = pipeline("luma_flat_field")
+        let denoise = pipeline("luma_denoise")
+        let fuse = pipeline("luma_fuse")
+        let stack = pipeline("luma_stack")
+        let stack4 = pipeline("luma_stack4")
+        let stack3 = pipeline("luma_stack3")
+        let combine = pipeline("luma_combine")
+        let lighten = pipeline("luma_lighten")
+        let copy = pipeline("luma_copy")
+        let tonemap = pipeline("luma_tonemap")
+        let detail = pipeline("luma_detail")
+        let skin = pipeline("luma_skin")
+
+        guard missing.isEmpty,
+              let demosaic, let flat, let denoise, let fuse, let stack,
+              let stack4, let stack3, let combine, let lighten, let copy,
+              let tonemap, let detail, let skin else {
+            kernelReport = "Engine kernels missing: \(missing.joined(separator: ", "))"
+            NSLog("Luma engine: %@", kernelReport ?? "")
+            return nil
+        }
+        kernelReport = nil
         return Kernels(demosaic: demosaic,
                        flat: flat,
                        denoise: denoise,
@@ -126,14 +156,22 @@ final class LumaEngine {
         var calibration = CalibrationSnapshot()
         var skinProtect: Bool = true
         var budget = DeviceBudget()
+        /// Per-stage timings, peak memory and thermal state. Off by default.
+        var measure: Bool = false
     }
 
     func develop(_ request: Request, report: (Double, String) -> Void) throws -> DevelopedPhoto {
         let start = Date()
+        let recorder: MetricsRecorder? = request.measure ? MetricsRecorder() : nil
+        func stage(_ value: Double, _ text: String) {
+            recorder?.mark(text)
+            report(value, text)
+        }
+
         let bundle = request.bundle
         guard bundle.frames.isEmpty == false else { throw EngineError.decodeFailed }
 
-        report(0.03, "Reading RAW")
+        stage(0.03, "Reading RAW")
         let referenceIndex = min(max(bundle.referenceIndex, 0), bundle.frames.count - 1)
         let referenceFrame = bundle.frames[referenceIndex]
 
@@ -152,15 +190,17 @@ final class LumaEngine {
         var reference = decoded[referenceIndex].image
         var sourceNote = decoded[referenceIndex].source
         let ownCount = decoded.filter { $0.own }.count
+        let flatApplied = decoded.contains { $0.source.contains("flat field") }
         if ownCount == decoded.count, decoded.count > 1 {
             sourceNote = "Luma demosaic and merge, \(decoded.count) frames"
+            if flatApplied { sourceNote += " · flat field" }
         } else if ownCount == 0, decoded.count > 1 {
             sourceNote += " · system demosaic, Luma merge"
         }
 
         // A very large frame is scaled down only when the phone cannot hold it.
         // The merge output is one full-size RGBA16 texture, so it counts too.
-        let ceiling = max(192 * 1024 * 1024, Int(ProcessInfo.processInfo.physicalMemory) / 4)
+        let ceiling = max(384 * 1024 * 1024, Int(ProcessInfo.processInfo.physicalMemory) / 3)
         let outputLimit = max(1_000_000, ceiling / 16)
         let budgetPixels = max(1_000_000, min(request.budget.maxPixels, outputLimit))
         if Int(reference.extent.width * reference.extent.height) > budgetPixels {
@@ -171,19 +211,42 @@ final class LumaEngine {
             sourceNote += String(format: " · scaled to %.1f MP for memory", Double(budgetPixels) / 1_000_000)
         }
 
+        // One decoded frame is a full-size RGBA16 texture. A 7-frame 12 MP
+        // stack is 672 MB before the merge starts, so trim to what fits.
+        var memoryTrimNote: String?
+        var trimmedCount = 0
+        let frameBytes = max(Int(reference.extent.width * reference.extent.height) * 8, 1)
+        // Room for the merge output as well as the working textures.
+        let reserve = frameBytes + 96 * 1024 * 1024
+        let maxFrames = max(1, (ceiling - reserve) / max(frameBytes, 1) / 2)
+        if decoded.count > maxFrames {
+            var trimmed = Array(decoded.prefix(maxFrames))
+            var newReference = referenceIndex
+            if referenceIndex >= maxFrames {
+                trimmed[maxFrames - 1] = decoded[referenceIndex]
+                newReference = maxFrames - 1
+            }
+            trimmedCount = decoded.count - trimmed.count
+            decoded = trimmed
+            reference = decoded[newReference].image
+            memoryTrimNote = "\(trimmedCount) frame\(trimmedCount == 1 ? "" : "s") skipped: memory ceiling"
+            sourceNote += " · \(memoryTrimNote ?? "")"
+        }
+        let activeReferenceIndex = min(max(referenceIndex, 0), decoded.count - 1)
+
         let tuning = request.tuning ?? LensTuning.standard(lensID: request.lensID, displayZoom: request.lensZoom)
         let mode = effectiveMerge(request: request)
         var merged = false
         var mergeNote: String?
 
         if decoded.count > 1, mode != .single, let kernels {
-            report(0.14, "Aligning \(decoded.count) frames")
+            stage(0.14, "Aligning \(decoded.count) frames")
             var aligned: [CIImage] = []
             var rejected = 0
             let referencePlane = FrameAligner.lumaPlane(from: reference, context: context)
             for (index, frame) in decoded.enumerated() {
                 var image = frame.image
-                if index != referenceIndex, let referencePlane,
+                if index != activeReferenceIndex, let referencePlane,
                    let targetPlane = FrameAligner.lumaPlane(from: image, context: context) {
                     let shift = FrameAligner.estimateShift(reference: referencePlane, target: targetPlane)
                     if shift.confidence > 0.15 {
@@ -192,14 +255,17 @@ final class LumaEngine {
                         image = image.transformed(by: CGAffineTransform(translationX: -CGFloat(shift.dx) * scaleX,
                                                                         y: -CGFloat(shift.dy) * scaleY))
                     } else {
+                        // A frame we cannot register is not merged: merging it
+                        // would double edges and the note would be a lie.
                         rejected += 1
+                        continue
                     }
                 }
                 aligned.append(image.oriented(.up))
             }
 
             if aligned.count >= 2 {
-                report(0.30, mergeStage(mode))
+                stage(0.30, mergeStage(mode))
                 if let result = mergeTiled(aligned, mode: mode, extent: reference.extent.integral, ceiling: ceiling, kernels: kernels) {
                     reference = result.image
                     mergeNote = result.note
@@ -210,26 +276,20 @@ final class LumaEngine {
                     sourceNote = "\(sourceNote) · \(mergeNote ?? "")"
                 }
                 if rejected > 0 {
-                    sourceNote += " · \(rejected) frame\(rejected == 1 ? "" : "s") moved too far to align"
+                    sourceNote += " · \(rejected) frame\(rejected == 1 ? "" : "s") could not be aligned and was left out"
                 }
             }
-        } else if decoded.count > 1 {
+        } else if decoded.count > 1, kernels == nil {
             mergeNote = "Single frame: this iPhone cannot run the merge kernels."
             sourceNote = "\(sourceNote) · \(mergeNote ?? "")"
         }
 
-        if let kernels, request.calibration.flat != nil {
-            report(0.44, "Correcting the lens shading")
-            reference = applyFlat(reference, calibration: request.calibration, kernels: kernels)
-            sourceNote += " · flat field"
-        }
-
-        report(0.50, "White balance")
+        stage(0.50, "White balance")
         if let kelvin = request.manualKelvin, kelvin > 0 {
             reference = applyWhiteBalance(reference, kelvin: Double(kelvin))
         }
 
-        report(0.58, "Tone mapping")
+        stage(0.58, "Tone mapping")
         let faceMask = request.mode == .nightPortrait ? faceMaskTexture(for: reference) : nil
         reference = toneMap(reference, look: request.look, mode: request.mode, tuning: tuning,
                             skinProtect: request.skinProtect,
@@ -237,26 +297,27 @@ final class LumaEngine {
                             faceProtect: request.mode == .nightPortrait ? 0.65 : 0,
                             kernels: kernels)
 
-        report(0.70, "Removing noise")
+        stage(0.70, "Removing noise")
         let iso = referenceFrame.iso
         reference = denoise(reference,
                             strength: request.denoise * tuning.denoiseScale,
                             iso: iso,
                             starProtect: mode == .star,
+                            readNoise: request.calibration.readNoise,
                             kernels: kernels)
 
-        report(0.80, "Adding detail")
+        stage(0.80, "Adding detail")
         reference = addDetail(reference, amount: request.detail * tuning.detailAmount, kernels: kernels)
 
         if request.skinProtect, let kernels {
-            report(0.85, "Protecting skin tones")
+            stage(0.85, "Protecting skin tones")
             reference = protectSkin(reference, kernels: kernels)
         }
 
-        report(0.89, "Applying \(request.look.title.lowercased()) look")
+        stage(0.89, "Applying \(request.look.title.lowercased()) look")
         reference = applyLook(reference, look: request.look)
 
-        report(0.93, "Encoding Display P3")
+        stage(0.93, "Encoding Display P3")
         let extent = reference.extent.integral
         guard extent.width > 0, extent.height > 0 else { throw EngineError.decodeFailed }
         guard let cgImage = context.createCGImage(reference.clampedToExtent().cropped(to: extent),
@@ -272,14 +333,24 @@ final class LumaEngine {
         let milliseconds = Int(Date().timeIntervalSince(start) * 1000)
         report(1.0, "Saved")
 
+        var dropReasons: [String] = []
+        if bundle.droppedFrames > 0 { dropReasons.append("motion") }
+        if trimmedCount > 0 { dropReasons.append("memory ceiling") }
+        let metrics = recorder?.finish(droppedFrames: bundle.droppedFrames + trimmedCount,
+                                       dropReasons: dropReasons,
+                                       mergedFrames: merged ? decoded.count : 1,
+                                       memoryTrimNote: memoryTrimNote)
+        let finalNote = metrics.map { "\(sourceNote) · \($0.summary)" } ?? sourceNote
+
         return DevelopedPhoto(url: request.outputURL,
                               pixelWidth: cgImage.width,
                               pixelHeight: cgImage.height,
                               milliseconds: milliseconds,
                               merged: merged,
                               mergeNote: mergeNote,
-                              sourceNote: sourceNote,
-                              thumbnail: thumbnail)
+                              sourceNote: finalNote,
+                              thumbnail: thumbnail,
+                              metrics: metrics)
     }
 
     private func effectiveMerge(request: Request) -> MergeKind {
@@ -341,6 +412,13 @@ final class LumaEngine {
         }
 
         guard var image = CIImage(mtlTexture: output, options: [.colorSpace: linearSpace]) else { return nil }
+        var noteSuffix = ""
+        // The flat field belongs to the sensor, so it must run before the
+        // orientation is applied. After a 90 degree turn it would be rotated.
+        if calibration.flat != nil, let corrected = applyFlat(image, calibration: calibration, kernels: kernels) {
+            image = corrected
+            noteSuffix = " · flat field"
+        }
         let orientation = RawDeveloper.exifOrientation(url: url)
         if [5, 6, 7, 8].contains(orientation),
            image.extent.width > image.extent.height,
@@ -349,8 +427,8 @@ final class LumaEngine {
         }
         let megapixels = Double(bayer.width * bayer.height) / 1_000_000
         let note = bayer.hasColorMatrix
-            ? String(format: "Luma demosaic and colour matrix, %.1f MP", megapixels)
-            : String(format: "Luma demosaic, no colour matrix in the DNG, %.1f MP", megapixels)
+            ? String(format: "Luma demosaic and colour matrix, %.1f MP", megapixels) + noteSuffix
+            : String(format: "Luma demosaic, no colour matrix in the DNG, %.1f MP", megapixels) + noteSuffix
         return (image, note, true)
     }
 
@@ -523,16 +601,16 @@ final class LumaEngine {
         return image
     }
 
-    private func applyFlat(_ image: CIImage, calibration: CalibrationSnapshot, kernels: Kernels) -> CIImage {
+    private func applyFlat(_ image: CIImage, calibration: CalibrationSnapshot, kernels: Kernels) -> CIImage? {
         guard let flat = calibration.flat,
               calibration.flatWidth > 0,
               calibration.flatHeight > 0,
               let gain = makeMapTexture(flat, width: calibration.flatWidth, height: calibration.flatHeight) else {
-            return image
+            return nil
         }
         let extent = image.extent.integral
         guard let input = render(image, extent: extent),
-              let output = makeTexture(width: Int(extent.width), height: Int(extent.height)) else { return image }
+              let output = makeTexture(width: Int(extent.width), height: Int(extent.height)) else { return nil }
         var colorGain = SIMD3<Float>(calibration.colorGain.0, calibration.colorGain.1, calibration.colorGain.2)
         do {
             try dispatch(kernels.flat, width: output.width, height: output.height) { encoder in
@@ -542,9 +620,9 @@ final class LumaEngine {
                 encoder.setBytes(&colorGain, length: MemoryLayout<SIMD3<Float>>.size, index: 0)
             }
         } catch {
-            return image
+            return nil
         }
-        return CIImage(mtlTexture: output, options: [.colorSpace: linearSpace])?.cropped(to: extent) ?? image
+        return CIImage(mtlTexture: output, options: [.colorSpace: linearSpace])?.cropped(to: extent)
     }
 
     private func applyWhiteBalance(_ image: CIImage, kelvin: Double) -> CIImage {
@@ -568,11 +646,10 @@ final class LumaEngine {
         guard let kernels else {
             let curve = CIFilter(name: "CIToneCurve")
             curve?.setValue(image, forKey: kCIInputImageKey)
-            curve?.setValue(CIVector(x: 0.0, y: 0.0), forKey: "inputPoint0")
-            curve?.setValue(CIVector(x: 0.25, y: 0.32), forKey: "inputPoint1")
-            curve?.setValue(CIVector(x: 0.5, y: 0.6), forKey: "inputPoint2")
-            curve?.setValue(CIVector(x: 0.75, y: 0.85), forKey: "inputPoint3")
-            curve?.setValue(CIVector(x: 1.0, y: 1.0), forKey: "inputPoint4")
+            // The same curve the kernel runs, sampled at five points.
+            for (index, point) in ColorScience.toneCurvePoints().enumerated() {
+                curve?.setValue(CIVector(x: point.x, y: point.y), forKey: "inputPoint\(index)")
+            }
             return curve?.outputImage ?? image
         }
 
@@ -617,11 +694,11 @@ final class LumaEngine {
                          strength: Double,
                          iso: Float,
                          starProtect: Bool,
+                         readNoise: Float,
                          kernels: Kernels?) -> CIImage {
         let clampedStrength = min(max(strength, 0), 1)
         guard clampedStrength > 0.03 else { return image }
-        let isoFactor = min(max((Double(iso) - 60) / 3200, 0), 1)
-        let sigmaRange = Float(0.028 + 0.055 * isoFactor + 0.02 * clampedStrength)
+        let sigmaRange = NoiseModel.sigmaRange(iso: iso, strength: clampedStrength, readNoise: readNoise)
         let radius = Int((1 + 2 * clampedStrength).rounded())
         let sigmaSpace = Float(1.2 + 3.0 * clampedStrength)
 
@@ -806,35 +883,58 @@ final class LumaEngine {
         return texture
     }
 
-    private func makeMapTexture(_ values: [Float], width: Int, height: Int) -> MTLTexture? {
+    private func makeMapTexture(_ values: [Float],
+                                width: Int,
+                                height: Int,
+                                highPrecision: Bool = false) -> MTLTexture? {
         guard let device, width > 0, height > 0, values.count >= width * height else { return nil }
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float,
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: highPrecision ? .rgba32Float : .rgba16Float,
                                                                   width: width,
                                                                   height: height,
                                                                   mipmapped: false)
         descriptor.usage = [.shaderRead]
         descriptor.storageMode = .shared
         guard let texture = device.makeTexture(descriptor: descriptor) else { return nil }
-        var half = [Float16](repeating: 0, count: width * height * 4)
-        for index in 0..<(width * height) {
-            half[index * 4] = Float16(values[index])
-            half[index * 4 + 1] = 0
-            half[index * 4 + 2] = 0
-            half[index * 4 + 3] = 1
-        }
-        half.withUnsafeBytes { bytes in
-            guard let base = bytes.baseAddress else { return }
-            texture.replace(region: MTLRegionMake2D(0, 0, width, height),
-                            mipmapLevel: 0,
-                            withBytes: base,
-                            bytesPerRow: width * 8)
+
+        if highPrecision {
+            // A bias map is in raw 16-bit units, so Float16 would overflow or
+            // lose the low bits. 32-bit floats cost a few kilobytes.
+            var floats = [Float](repeating: 0, count: width * height * 4)
+            for index in 0..<(width * height) {
+                floats[index * 4] = values[index]
+                floats[index * 4 + 1] = 0
+                floats[index * 4 + 2] = 0
+                floats[index * 4 + 3] = 1
+            }
+            floats.withUnsafeBytes { bytes in
+                guard let base = bytes.baseAddress else { return }
+                texture.replace(region: MTLRegionMake2D(0, 0, width, height),
+                                mipmapLevel: 0,
+                                withBytes: base,
+                                bytesPerRow: width * 16)
+            }
+        } else {
+            var half = [Float16](repeating: 0, count: width * height * 4)
+            for index in 0..<(width * height) {
+                half[index * 4] = Float16(values[index])
+                half[index * 4 + 1] = 0
+                half[index * 4 + 2] = 0
+                half[index * 4 + 3] = 1
+            }
+            half.withUnsafeBytes { bytes in
+                guard let base = bytes.baseAddress else { return }
+                texture.replace(region: MTLRegionMake2D(0, 0, width, height),
+                                mipmapLevel: 0,
+                                withBytes: base,
+                                bytesPerRow: width * 8)
+            }
         }
         return texture
     }
 
     private func makeBiasTexture(_ calibration: CalibrationSnapshot) -> MTLTexture? {
         if let bias = calibration.bias, calibration.biasWidth > 0, calibration.biasHeight > 0 {
-            return makeMapTexture(bias, width: calibration.biasWidth, height: calibration.biasHeight)
+            return makeMapTexture(bias, width: calibration.biasWidth, height: calibration.biasHeight, highPrecision: true)
         }
         return makeMapTexture([0], width: 1, height: 1)
     }
@@ -877,6 +977,8 @@ final class LumaEngine {
         encoder.endEncoding()
         buffer.commit()
         buffer.waitUntilCompleted()
+        // A GPU fault must not produce a silently wrong photo.
+        guard buffer.status != .error else { throw EngineError.gpuUnavailable }
     }
 
     // MARK: - Encoding
