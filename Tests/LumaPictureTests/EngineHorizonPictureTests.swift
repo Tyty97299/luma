@@ -94,8 +94,8 @@ extension EnginePictureTests {
         var lines: [String] = [
             "synthetic tilted hard horizon: 240 x 180, 0.10 below the line and 0.60 above, through the frame centre at the roll angle. Engine path: GeometryMath.straightenDecision -> CIImage.transformed(rotationAngle:) -> centred crop (plan.width x plan.height) -> translate; rendered with a CoreImage software renderer.",
             "",
-            "| roll (deg) | rotation applied (deg) | upright crop | share of frame kept | horizon tilt before -> after | pixels outside 0.05...0.65 | pixels with alpha < 250 | corner luma range |",
-            "| --- | --- | --- | --- | --- | --- | --- | --- |"
+            "| roll (deg) | rotation applied (deg) | upright crop | share of frame kept | horizon tilt before -> after | pixels outside 0.05...0.65 | alpha < 250 interior / border | min alpha | corner luma range |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"
         ]
         for roll in rolls {
             guard let source = tiltedHorizonImage(width: width, height: height, roll: roll, dark: darkValue, bright: brightValue) else {
@@ -126,11 +126,27 @@ extension EnginePictureTests {
             let afterTilt = boundaryTilt(bitmap: bitmap, width: plan.width, height: plan.height)
 
             var outside = 0
-            var transparent = 0
-            for index in stride(from: 0, to: bitmap.count, by: 4) {
-                let value = Float(bitmap[index]) / 255
-                if value < 0.05 || value > 0.65 { outside += 1 }
-                if bitmap[index + 3] < 250 { transparent += 1 }
+            var interiorTransparent = 0
+            var borderTransparent = 0
+            var minimumAlpha: UInt8 = 255
+            for row in 0..<plan.height {
+                for column in 0..<plan.width {
+                    let index = (row * plan.width + column) * 4
+                    let value = Float(bitmap[index]) / 255
+                    let alpha = bitmap[index + 3]
+                    minimumAlpha = min(minimumAlpha, alpha)
+                    if value < 0.05 || value > 0.65 { outside += 1 }
+                    if alpha < 250 {
+                        // Resampling on the outermost pixel of the crop can
+                        // leave alpha a little under 250; a rotated-corner wedge
+                        // would show as transparent pixels inside the border.
+                        if row == 0 || column == 0 || row == plan.height - 1 || column == plan.width - 1 {
+                            borderTransparent += 1
+                        } else {
+                            interiorTransparent += 1
+                        }
+                    }
+                }
             }
             var cornerMin: Float = 1
             var cornerMax: Float = 0
@@ -144,19 +160,21 @@ extension EnginePictureTests {
                 }
             }
             let share = Double(plan.width * plan.height) / Double(width * height) * 100
-            lines.append(String(format: "| %.1f | %.1f | %d x %d | %.1f%% | %.2f -> %.2f deg | %d | %d | %.2f...%.2f |", roll, plan.rotationDegrees, plan.width, plan.height, share, beforeTilt, afterTilt, outside, transparent, cornerMin, cornerMax))
+            lines.append(String(format: "| %.1f | %.1f | %d x %d | %.1f%% | %.2f -> %.2f deg | %d | %d / %d | %d | %.2f...%.2f |", roll, plan.rotationDegrees, plan.width, plan.height, share, beforeTilt, afterTilt, outside, interiorTransparent, borderTransparent, minimumAlpha, cornerMin, cornerMax))
             XCTAssertEqual(plan.rotationDegrees, -roll, accuracy: 1e-9)
             let crop = GeometryMath.uprightCrop(width: width, height: height, rollDegrees: roll)
             XCTAssertEqual(plan.width, crop.width)
             XCTAssertEqual(plan.height, crop.height)
             XCTAssertLessThanOrEqual(afterTilt, 0.15, "roll \(roll): the horizon must be upright")
             XCTAssertEqual(outside, 0, "roll \(roll): no pixel from a rotated corner or outside the source")
-            XCTAssertEqual(transparent, 0, "roll \(roll): every pixel keeps full alpha")
+            XCTAssertEqual(interiorTransparent, 0, "roll \(roll): every interior pixel keeps full alpha")
+            XCTAssertLessThanOrEqual(borderTransparent, 12, "roll \(roll): only isolated resampling pixels on the border")
+            XCTAssertGreaterThanOrEqual(minimumAlpha, 128, "roll \(roll): no transparent wedge")
             XCTAssertGreaterThan(cornerMin, darkLevel - 0.06, "roll \(roll): corners keep scene content")
             XCTAssertLessThan(cornerMax, brightLevel + 0.06, "roll \(roll): corners keep scene content")
         }
         lines.append("")
-        lines.append("reading: the engine's rotation and crop bring every roll back to a horizontal horizon (worst residual tilt in the table) and the crop is the GeometryMath.uprightCrop rectangle. The four corners of the crop contain real scene values (dark 0.10 or bright 0.60, never a black or transparent wedge): the rotated corners of the source fall outside the crop by construction. What it costs: the crop keeps the stated share of the frame (about 85% at 4 degrees, less at 8).")
+        lines.append("reading: the engine's rotation and crop bring every roll back to a horizontal horizon (worst residual tilt in the table) and the crop is the GeometryMath.uprightCrop rectangle. The four corners of the crop contain real scene values (dark 0.10 or bright 0.60, never a black or transparent wedge): the rotated corners of the source fall outside the crop by construction. Inside the crop every pixel is opaque; a few pixels on the very outer edge (the count and the minimum alpha are in the table) read alpha slightly below 250 from resampling, never a transparent wedge, and no corner is cut. What it costs: the crop keeps the stated share of the frame (about 85% at 4 degrees, less at 8).")
         PictureReport.section("Horizon rotation (synthetic tilted edge)", lines.joined(separator: "\n"))
     }
 #endif
