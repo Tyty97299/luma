@@ -7,13 +7,19 @@ struct CameraView: View {
     @ObservedObject var permissions: PermissionStore
     @ObservedObject var camera: CameraController
     @ObservedObject var library: ShotLibrary
+    @ObservedObject var calibration: CalibrationStore
+    @ObservedObject var tuning: LensTuningStore
 
     @StateObject private var level = LevelModel()
 
     @State private var mode: CameraMode = .photo
+    @State private var captureMode: CaptureMode = .photo
+    @State private var overlay: CinemaOverlay = .off
     @State private var zoom: CGFloat = 1
     @State private var showSettings = false
     @State private var showGallery = false
+    @State private var showCalibration = false
+    @State private var showIntervalometer = false
     @State private var chromeVisible = true
     @State private var interactionTick = 0
     @State private var focusRing: CGPoint?
@@ -23,6 +29,7 @@ struct CameraView: View {
     @State private var toast: String?
     @State private var countdown: Int?
     @State private var isCapturing = false
+    @State private var lastShot: Shot?
 
     enum CameraMode: String, CaseIterable {
         case photo = "Photo"
@@ -47,6 +54,17 @@ struct CameraView: View {
                         .ignoresSafeArea()
                 } else {
                     emptyCameraState
+                }
+
+                if let image = camera.overlayImage, overlay != .off {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .scaledToFill()
+                        .ignoresSafeArea()
+                        .blendMode(.screen)
+                        .opacity(0.9)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
 
                 if settings.grid {
@@ -98,7 +116,7 @@ struct CameraView: View {
                     VStack {
                         Spacer()
                         ToastPill(text: toast)
-                            .padding(.bottom, 150)
+                            .padding(.bottom, 190)
                     }
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                     .allowsHitTesting(false)
@@ -122,10 +140,22 @@ struct CameraView: View {
             SettingsView(settings: settings,
                          permissions: permissions,
                          camera: camera,
-                         library: library)
+                         library: library,
+                         calibration: calibration,
+                         tuning: tuning)
         }
         .sheet(isPresented: $showGallery) {
             GalleryView(library: library, settings: settings, camera: camera)
+        }
+        .sheet(isPresented: $showCalibration) {
+            CalibrationView(calibration: calibration, camera: camera)
+        }
+        .sheet(isPresented: $showIntervalometer) {
+            IntervalometerView(camera: camera,
+                               library: library,
+                               settings: settings,
+                               calibration: calibration,
+                               tuning: tuning)
         }
     }
 
@@ -206,16 +236,29 @@ struct CameraView: View {
 
                 Spacer()
 
-                if let planLabel = planBadge {
-                    Text(planLabel)
-                        .font(.system(size: 10, weight: .bold))
-                        .tracking(0.6)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(Theme.accent.opacity(0.85)))
-                        .accessibilityLabel("Capture plan: \(planLabel)")
+                Button {
+                    registerInteraction()
+                    Haptics.select()
+                    let all = CinemaOverlay.allCases
+                    let index = all.firstIndex(of: overlay) ?? 0
+                    overlay = all[(index + 1) % all.count]
+                    camera.setOverlay(overlay)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: overlay.symbol)
+                            .font(.system(size: 12, weight: .semibold))
+                        if overlay != .off {
+                            Text(overlay.shortTitle)
+                                .font(.system(size: 10, weight: .bold))
+                        }
+                    }
+                    .foregroundStyle(overlay == .off ? .white : Theme.accent)
+                    .frame(height: 32)
+                    .padding(.horizontal, 10)
                 }
+                .buttonStyle(.plain)
+                .glassSurface(cornerRadius: 16, overDark: true)
+                .accessibilityLabel("Cinema overlay, \(overlay.title)")
 
                 Button {
                     cycleTimer()
@@ -239,17 +282,6 @@ struct CameraView: View {
         }
     }
 
-    private var planBadge: String? {
-        guard camera.capabilities.supportsHDRBracket else { return nil }
-        if camera.capabilities.supportsNightStack, settings.nightStack, camera.liveISO > 640 {
-            return "NIGHT 5"
-        }
-        if settings.hdrStack, isHighContrastScene() {
-            return "HDR 3"
-        }
-        return nil
-    }
-
     // MARK: - Bottom bar
 
     private var bottomBar: some View {
@@ -258,6 +290,10 @@ struct CameraView: View {
                 ProControlsView(settings: settings, camera: camera)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+
+            ModeRail(selection: $captureMode, budget: camera.budget) { registerInteraction() }
+
+            preflightStrip
 
             HStack(alignment: .center) {
                 Button {
@@ -289,6 +325,39 @@ struct CameraView: View {
             .padding(.vertical, Theme.Space.small)
             .glassSurface(cornerRadius: 34, overDark: true)
         }
+    }
+
+    /// The cost of the selected mode, stated before it starts.
+    private var preflightStrip: some View {
+        let base = camera.liveShutter > 0 ? camera.liveShutter : 1.0 / 60.0
+        let frames = camera.budget.frameCount(for: captureMode)
+        let text: String
+        if captureMode == .photo {
+            text = "1 frame · \(Format.shutter(base)) · Luma engine"
+        } else {
+            let shutter = captureMode.longestExposure > 0 ? captureMode.longestExposure : base
+            text = "\(frames) frames · \(Format.shutter(shutter)) each · \(captureMode.durationText(baseSeconds: base))"
+        }
+        return VStack(spacing: 2) {
+            Text(text)
+                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                .foregroundStyle(.white.opacity(0.85))
+            if let reason = camera.budget.reason {
+                Text(reason)
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(Theme.warning)
+                    .multilineTextAlignment(.center)
+            } else if captureMode.needsTripod {
+                Text("A tripod or a steady rest gives the best result.")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .background(Capsule().fill(.black.opacity(0.35)))
+        .overlay(Capsule().strokeBorder(.white.opacity(0.10), lineWidth: 0.6))
+        .accessibilityElement(children: .combine)
     }
 
     private var developingOverlay: some View {
@@ -396,24 +465,6 @@ struct CameraView: View {
         }
     }
 
-    private func isHighContrastScene() -> Bool {
-        let bins = camera.histogram
-        guard bins.count >= 8 else { return false }
-        let highlights = bins.suffix(3).reduce(0, +) / 3
-        let shadows = bins.prefix(3).reduce(0, +) / 3
-        return highlights > 0.10 || shadows > 0.34
-    }
-
-    private func chosenPlan() -> CapturePlan {
-        if settings.nightStack, camera.capabilities.supportsNightStack, camera.liveISO > 640 {
-            return .night
-        }
-        if settings.hdrStack, camera.capabilities.supportsHDRBracket, isHighContrastScene() {
-            return .hdr
-        }
-        return .single
-    }
-
     private func takePhoto() {
         guard isCapturing == false, isDeveloping == false else { return }
         guard permissions.cameraAllowed else {
@@ -440,43 +491,32 @@ struct CameraView: View {
         }
 
         Haptics.shutter()
-        let plan = chosenPlan()
         stage = "Capturing"
         do {
-            let bundle = try await camera.capture(plan: plan, useRaw: true) { text in
-                stage = text
+            let bundle: CaptureBundle
+            if settings.bestShot, captureMode == .photo {
+                bundle = try await camera.captureBestShot(useRaw: true) { text in
+                    stage = text
+                }
+            } else {
+                bundle = try await camera.capture(mode: captureMode, useRaw: true) { text in
+                    stage = text
+                }
             }
+
             withAnimation(.easeInOut(duration: 0.2)) { isDeveloping = true }
             progress = 0.02
 
-            let reference = bundle.frames[min(max(bundle.referenceIndex, 0), bundle.frames.count - 1)]
-            let output = FileManager.default.temporaryDirectory
-                .appendingPathComponent("luma-final-\(UUID().uuidString).heic")
-            let request = LumaEngine.Request(bundle: bundle,
-                                            look: settings.look,
-                                            denoise: settings.effectiveDenoise(iso: reference.iso),
-                                            hdrEnabled: settings.hdrStack,
-                                            nightEnabled: settings.nightStack,
-                                            manualKelvin: camera.useManualWhiteBalance ? camera.manualKelvin : nil,
-                                            outputURL: output)
-            let developed = try await Task.detached(priority: .userInitiated) {
-                try LumaEngine.shared.develop(request) { value, text in
-                    DispatchQueue.main.async {
-                        progress = value
-                        stage = text
-                    }
-                }
-            }.value
-
-            let wantsRaw = settings.outputFormat != .heif && camera.capabilities.hasRaw
-            let shot = try await library.save(developed: developed,
-                                              heifURL: output,
-                                              rawURL: wantsRaw ? reference.url : nil,
-                                              bundle: bundle,
-                                              look: settings.look,
-                                              denoise: settings.effectiveDenoise(iso: reference.iso),
-                                              format: wantsRaw ? settings.outputFormat : .heif,
-                                              keepRaw: settings.keepRawForReDevelop)
+            let shot = try await ShotPipeline.developAndSave(bundle: bundle,
+                                                             settings: settings,
+                                                             camera: camera,
+                                                             library: library,
+                                                             calibration: calibration,
+                                                             tuning: tuning) { value, text in
+                progress = value
+                stage = text
+            }
+            lastShot = shot
             isDeveloping = false
             Haptics.success()
             withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
@@ -498,6 +538,53 @@ struct CameraView: View {
             try? await Task.sleep(nanoseconds: 3_400_000_000)
             withAnimation(.easeOut(duration: 0.3)) { toast = nil }
         }
+    }
+}
+
+// MARK: - Mode rail
+
+private struct ModeRail: View {
+    @Binding var selection: CaptureMode
+    var budget: DeviceBudget
+    var onTap: () -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(CaptureMode.allCases) { mode in
+                    let active = mode == selection
+                    Button {
+                        onTap()
+                        Haptics.select()
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                            selection = mode
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: mode.symbol)
+                                .font(.system(size: 10, weight: .semibold))
+                            Text(mode.shortTitle)
+                                .font(.system(size: 11, weight: active ? .bold : .medium))
+                            if mode.frameCount > 1 {
+                                Text("\(budget.frameCount(for: mode))")
+                                    .font(.system(size: 9, weight: .bold).monospacedDigit())
+                                    .foregroundStyle(active ? Theme.onAccent.opacity(0.7) : .white.opacity(0.5))
+                            }
+                        }
+                        .foregroundStyle(active ? Theme.onAccent : .white.opacity(0.8))
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
+                        .background(Capsule().fill(active ? Theme.accent : Color.white.opacity(0.10)))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(mode.title), \(mode.frameCount) frames")
+                    .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
+                }
+            }
+            .padding(.horizontal, 2)
+        }
+        .frame(height: 34)
     }
 }
 
