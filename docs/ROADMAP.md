@@ -77,7 +77,7 @@ manual run with `publish = true`.
       `luma_detail`; `sigmaRange` chosen against measured noise; tuning moved
       to `PhotoTuning` in `LumaMath`, called by both the engine and the bench;
       bench widened to flat field, skin and horizon; report published in at most
-      five notices.
+      six notices.
 
 ## What the picture check measured in pass 5 (run 49451141335)
 
@@ -89,9 +89,9 @@ detail kept 99.6%; dark ramp black 0.0250 (Standard), 0.1086 (Natural), 0.0950
 
 ## What the picture check measured in pass 6 (run 49463107205, Apple Paravirtual device)
 
-13 test cases ran (9 GPU kernel tests, 3 CPU picture tests, plus the maths
-suite: 83 tests, 0 failures, zero Swift warnings). All numbers below come from
-that run.
+12 picture test cases ran (9 GPU kernel tests, 3 CPU picture tests) plus the
+71-test maths suite: 83 tests, 0 failures, zero Swift warnings. All numbers
+below come from that run.
 
 ### 1. Black lift: before -> after (real `luma_tonemap`, 64-step dark ramp 0.000 to 0.020)
 
@@ -127,7 +127,9 @@ range (`PhotoTuning.detail.overshoot = 0.02`, kernel buffer 4): gain 0.87% to
 0.97% with overshoot 0.87% to 0.97%, all under the 1% limit. At 2.5% slack the
 overshoot crosses 1%. The strict guard (haloLimit 1.0 or 1.6 without slack)
 throws away 100% of the detail at a hard step: gain 0.00% in all nine cases,
-because the pixel is its own local extreme and the bound is zero.
+because the pixel is its own local extreme and the bound is zero. In every cell
+gain equals overshoot: what the budget adds at a hard step is a bounded shift
+of the edge pixel (about 1% of the step), not texture.
 
 ### 3. Denoise sweep (`sigmaRange`, two-pass, sigmaSpace 2.7, radius 2)
 
@@ -152,11 +154,12 @@ Input noise after tone map: sigma 0.02232.
 
 Literal brief rule (largest drop with hard-step detail at or above 90%):
 sigmaRange 0.18, 79.15% drop, 95.25% hard-step detail, but only 5.87%
-low-contrast detail. Chosen: keep `sigmaRange` 0.04384 (ISO 400, strength 0.5):
-drop 78.26% against 79.75% theory, a cost of 1.48 percentage points, with
-hard-step detail 99.64% and low-contrast detail 95.77%. No setting reaches the
-theory ceiling while keeping low-contrast detail above 90% (0.05 already drops
-it to 88.70%).
+low-contrast detail. Chosen: keep `sigmaRange` 0.04384 (ISO 400, strength 0.5),
+overriding the literal rule because 0.18 keeps only 5.87% of low-contrast
+detail: drop 78.26% against 79.75% theory (1.48 points) and 0.89 points below
+the rule's 0.18 frontier (79.15%), with hard-step detail 99.64% and
+low-contrast detail 95.77%. No setting reaches the theory ceiling while
+keeping low-contrast detail above 90% (0.05 already drops it to 88.70%).
 
 ### 4. Shared parameters
 
