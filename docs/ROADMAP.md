@@ -42,8 +42,8 @@ manual run with `publish = true`.
       double tap or zoom out, so corners can be checked at full resolution.
       Compiled clean; still not viewed on a simulator or phone (the simulator
       library has no saved Luma photo).
-- [x] Pass 10 (simulator run 49566235991 on `de534f1`; build run 49571555527 on
-      `98a6198` with 0 Luma warnings): CI simulator job
+- [x] Pass 10 (simulator runs 49566235991 and 49575616682; final build run
+      49580860648 on `52586ea` with 0 Luma warnings): CI simulator job
       boots iPhone 17e (iOS 26.5), installs and launches Luma, reaches screens
       by accessibility identifiers and labels, saves 14 screenshots and fails on
       a crash, missing screen, clipped or non-hittable element. Three UI tests
@@ -52,7 +52,12 @@ manual run with `publish = true`.
       fixed contrast (dark text on orange primary buttons, legible selected
       segment), honest disabled HDR/Night toggles, ask-aware permission rows,
       a single-action camera-denied screen, and removed the hard cut at the
-      mode rail. `docs/MEASUREMENTS.md` holds passes 1 to 10.
+      mode rail. Audit fixes in `c588278` and `52586ea`: permissions refresh on
+      return from Settings and the camera restarts when allowed; the permission
+      card is modal with a dim scrim; the grid overlay is gated on camera
+      access; 44-point hit areas wrap the small chrome controls. These audit
+      fixes compile with 0 warnings; their simulator run stayed queued, so the
+      visual check is still open. `docs/MEASUREMENTS.md` holds passes 1 to 10.
 - [ ] Colour-gradient demosaic improvement: tried in pass 9, rejected by the
       bench (evaluated variant passed guards but worsened edge fringing
       from 3.107% to 3.255%), reverted in `ae9aebb`. Only retry with a design

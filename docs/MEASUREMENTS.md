@@ -23,8 +23,11 @@ the row says otherwise. No physical iPhone run is in this record.
 | 9 | 49504261250 | `3f2c5a7` | Orientation 16/16; concurrency warnings 42 → 0; 10-bit HEIF. |
 | 9 | 49514042095 | `2760546` | Final green code run; orientation, 10-bit and demosaic guards pass. |
 | 10 | 49566235991 | `de534f1` | Simulator UI green: 3 tests pass, 14 screenshots (iPhone 17e, iOS 26.5). Build 49566235703 green but 3 Luma warnings. |
-| 10 | 49571555527 (build) | `98a6198` | Final build green: 0 Luma warnings (1 tooling notice); unsigned IPA. |
+| 10 | 49571555527 (build) | `98a6198` | Build green: 0 Luma warnings (1 tooling notice); unsigned IPA. |
 | 10 | 49571555486 | `98a6198` | Simulator rerun cancelled while queued (~15 min), no step ran; not a pass and not a test failure. |
+| 10 | 49575616682 | `3739272` | Simulator green after docs commit: 3 tests pass, 14 screenshots; build 49575616635 green. |
+| 10 | 49580860685 | `52586ea` | Simulator attempts 1 to 3 cancelled while queued (~15 min each), no step ran; not passes and not test failures. |
+| 10 | 49580860648 (build) | `52586ea` | Final build green: 0 Luma warnings (1 tooling notice); unsigned IPA. |
 
 Linux Swift 6.0.3 also ran `swift test`: 88 cases (83 maths + 3 CPU + 2 pure
 alignment), 0 failures. ImageIO, CoreImage and Metal tests do not exist there.
@@ -345,7 +348,7 @@ decoded them. Survived in final run:
 - **Gallery detail pan:** drag pans zoomed photo by `80 * (scale - 1)` points,
   reset on double tap/zoom out; compiled, not viewed before pass 10.
 
-## Pass 10: simulator UI proof (run 49566235991; build 49571555527)
+## Pass 10: simulator UI proof (runs 49566235991 and 49575616682)
 
 Simulator: iPhone 17e, iOS 26.5, arm64, macOS 26, Xcode 26.6. Tests tap by
 accessibility identifier or label only; `assertControl` fails if an element is
@@ -357,10 +360,14 @@ outside the window frame or not hittable.
 | `testCameraDenied` | system alert deny, permission card, camera-denied screen | passed 29.059 s |
 | `testPhotosDenied` | camera allowed, photos deny, Settings Permissions panel | passed 69.702 s |
 
-A simulator rerun on `98a6198` (49571555486) was cancelled while queued after
-about 15 minutes; no step ran, so it neither passed nor failed a test.
+Run 49575616682 (docs commit `3739272`) passed the same three tests and
+exported all 14 screenshots. Simulator reruns on `98a6198` (49571555486) and on
+`52586ea` (49580860685, attempts 1 to 3) were cancelled while queued after
+about 15 minutes each; no step ran, so they neither passed nor failed a test.
+The last four steps on `52586ea` were never viewed in a simulator.
 
-- **Screenshots:** 14 of 14 exported in run 49566235991: `00-cold-launch`,
+- **Screenshots:** 14 of 14 exported in runs 49566235991 and 49575616682:
+  `00-cold-launch`,
   `01-launch`, `02-settings`, `03-settings-calibration`,
   `03b-settings-permissions`, `04-calibration`, `05-calibration-empty`,
   `06-compare`, `07-compare-empty`, `08-gallery-empty`,
@@ -369,8 +376,16 @@ about 15 minutes; no step ran, so it neither passed nor failed a test.
   run 49566235991.
 - **Warnings:** pass 10's `CameraPreviewReference.devicePoint` added 3 Luma
   concurrency warnings (build run 49566235703: 4 warning lines including 1
-  AppIntents tooling notice). Fixed with `@MainActor` in `98a6198`; build run
-  49571555527 has 0 Luma warning lines (1 tooling notice).
+  AppIntents tooling notice). Fixed with `@MainActor` in `98a6198`; builds
+  49571555527, 49575616635 and 49580860648 have 0 Luma warning lines (1
+  tooling notice).
+- **Audit fixes (`c588278`, `52586ea`):** `scenePhase == .active` refreshes true
+  permissions and restarts the camera when allowed; permission card is modal
+  with a dim hit-blocking scrim; grid overlay gated on camera access; 44-point
+  hit areas on mode rail, overlay/timer chips, lens chips, Photo/Pro switch and
+  Pro Auto button. Compiled in build run 49580860648 with 0 Luma warnings;
+  not viewed in a simulator or on a phone, and returning from Settings and
+  blocked background taps are not exercised by the UI tests.
 - **Contrast:** primary buttons use dark text `#1A0D05` on orange; the selected
   glass segment uses dark text on white; HDR/Night toggles show off when the
   device cannot support them. Judged by eye; no pixel contrast measurement.

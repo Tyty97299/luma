@@ -3,11 +3,14 @@
 **The app compiles with zero Luma compiler warnings under complete concurrency
 checking, the maths and picture tests pass, the unsigned IPA builds, and a CI
 simulator job boots an iPhone simulator, launches Luma, reaches the screens by
-accessibility and saves a screenshot of each one.** Simulator run
-**49566235991** (commit `de534f1`) and build run **49571555527** (commit
-`98a6198`, macOS 26, Xcode 26.6) completed `success`. The build log has **0 Luma
-compiler warnings** (1 AppIntents metadata tooling notice, not from Luma code).
-Version is 1.0.0. No tag and no release were created.
+accessibility and saves a screenshot of each one.** Final green simulator run
+**49575616682** (commit `3739272`) and final green build run **49580860648**
+(commit `52586ea`, macOS 26, Xcode 26.6) completed `success`. The build log has
+**0 Luma compiler warnings** (1 AppIntents metadata tooling notice, not from
+Luma code). Simulator runs on `52586ea` (**49580860685**, three attempts)
+stayed queued at the GitHub macOS runner limit and were cancelled after 15
+minutes with no step run; this docs commit starts a fresh simulator run on the
+same code. Version is 1.0.0. No tag and no release were created.
 
 ## 1. Simulator UI job
 
@@ -30,23 +33,25 @@ permission alerts are answered on SpringBoard by button label, and camera and
 photos privacy state is reset with `simctl privacy`. Tests scroll with
 `reveal` until the target is inside the window frame.
 
-Run **49566235991** passed all three tests and exported all 14 screenshots
-(`00-cold-launch`, `01-launch`, `02-settings`, `03-settings-calibration`,
-`03b-settings-permissions`, `04-calibration`, `05-calibration-empty`,
-`06-compare`, `07-compare-empty`, `08-gallery-empty`, `09-camera-denied-card`,
-`10-camera-denied-empty`, `11-photos-denied-card`,
-`12-photos-denied-settings`). A follow-up simulator run on `98a6198`
-(**49571555486**) ended with conclusion `failure` while its job was still
-queued: no step ran (the job shows as cancelled with no steps after about 15
-minutes in the queue). It is not counted as a pass or as a test failure.
+Runs **49566235991** and **49575616682** passed all three tests and exported
+all 14 screenshots (`00-cold-launch`, `01-launch`, `02-settings`,
+`03-settings-calibration`, `03b-settings-permissions`, `04-calibration`,
+`05-calibration-empty`, `06-compare`, `07-compare-empty`, `08-gallery-empty`,
+`09-camera-denied-card`, `10-camera-denied-empty`, `11-photos-denied-card`,
+`12-photos-denied-settings`). Simulator runs on `98a6198` (**49571555486**) and
+on `52586ea` (**49580860685**, attempts 1 to 3) were cancelled while queued
+before any step ran; they are not counted as passes or as test failures.
 
 ## 2. What the screenshots show
 
-Screenshots were viewed from run 49566235991 (commit `de534f1`). The only code
-change after that commit is `@MainActor` on
-`CameraPreviewReference.devicePoint(fromWindowPoint:)` (`98a6198`), with no
-visual change. Build run 49571555527 on `98a6198` rebuilt the same code with 0
-Luma warnings; the queued simulator rerun on that commit did not start.
+Screenshots were viewed from run 49566235991 (commit `de534f1`). Run
+49575616682 (commit `3739272`) repeated the same UI and passed; its screenshots
+were not opened again because the only code change was `@MainActor` on
+`CameraPreviewReference.devicePoint`. The audit fixes in `c588278` and
+`52586ea` (modal scrim, 44-point hit areas, gated grid overlay, permission
+refresh on return from Settings) compile in build run 49580860648 with 0 Luma
+warnings, but their screenshots were not captured because the simulator jobs
+stayed queued; their visual check waits for the docs-commit simulator run.
 
 - **Permission card:** Camera Allowed (checkmark), Photos Not asked yet with an
   Allow button, and one dark-on-orange Start shooting button.
@@ -108,7 +113,26 @@ Luma warnings; the queued simulator rerun on that commit did not start.
 - Settings permission rows hide the action when granted and offer Allow or
   Open Settings when not.
 
-## 5. What pass 10 leaves unmeasured (honest list)
+## 5. Audit follow-up (commit `52586ea`)
+
+- Returning from iPhone Settings now refreshes the true permission status on
+  `scenePhase == .active` and starts the camera when access was granted.
+  Not tested on a device: the UI test never taps Open Settings and comes back.
+- The permission card is modal: a full-screen dim scrim sits behind it and
+  blocks touches on the camera chrome. Not asserted by a UI test.
+- The grid overlay is gated on `cameraAllowed`, so it does not draw on the
+  camera-denied empty screen.
+- 44-point hit areas wrap the mode rail chips, cinema overlay and timer chips,
+  lens chips, Photo/Pro switch and Pro Auto button; the visible pill sizes stay
+  small.
+- These audit fixes are compiled (build run 49580860648, 0 Luma warnings) but
+  were not viewed in a simulator or on a phone.
+- Still open from the audit: the two permission row views are not merged;
+  Compare uses progress spinners rather than skeleton rows; the simulator job
+  repeats privacy setup blocks; opening and returning from Settings has no UI
+  test; label truncation is not checked automatically.
+
+## 6. What pass 10 leaves unmeasured (honest list)
 
 - No physical iPhone run: the simulator has no camera frames (preview is
   black), so live capture, focus/zoom mapping, engine develop on device, Photos
@@ -126,20 +150,22 @@ Luma warnings; the queued simulator rerun on that commit did not start.
   on in Swift 5 mode.
 - Pass 10 introduced three concurrency warnings in `CameraPreview.swift`
   (build run 49566235703: 4 warning lines including 1 tooling notice); fixed
-  with `@MainActor` in `98a6198`, and build run 49571555527 is back to 0 Luma
-  warning lines.
+  with `@MainActor` in `98a6198`.
+- The audit fixes (permission return path, modal scrim, 44-point hit areas,
+  gated grid) were compiled with 0 warnings but not viewed or exercised by a
+  test; the UI test never opens iPhone Settings and returns.
 - All hardware measurement items in `docs/ROADMAP.md` (first measured iPhone
   run, per-lens tuning, dual-camera, auto keystone) remain open.
 
-## 6. Final green run
+## 7. Final green run
 
-**Final green simulator run: 49566235991** (commit `de534f1`, workflow
+**Final green simulator run: 49575616682** (commit `3739272`, workflow
 `success`): all three UI tests passed and exported 14 screenshots.
-**Final green build run: 49571555527** (commit `98a6198`, workflow `success`):
+**Final green build run: 49580860648** (commit `52586ea`, workflow `success`):
 maths and picture tests passed, the unsigned iOS app built, the IPA artifact
-was uploaded, and the build log has 0 Luma warnings. The simulator rerun
-49571555486 on `98a6198` was cancelled in the queue before any step ran;
-this docs commit starts a fresh simulator run on the same code. Commits in
-pass 10: `56dfa3c` (Components, LumaApp, CalibrationView, IntervalometerView),
-`1f66d0a` (SettingsView, GalleryView), `de534f1` (CameraView, LumaUITests),
-`98a6198` (CameraPreview main-actor fix), plus this docs commit.
+was uploaded, and the build log has 0 Luma warnings. Earlier green runs:
+49566235991 (simulator, `de534f1`), 49571555527 and 49575616635 (builds,
+`98a6198` and `3739272`). Simulator run 49580860685 on `52586ea` was cancelled
+in the queue on all three attempts before any step ran; this docs commit
+starts a fresh simulator run on the same code. Commits in pass 10: `56dfa3c`,
+`1f66d0a`, `de534f1`, `98a6198`, `c588278`, `52586ea`, plus the docs commits.
