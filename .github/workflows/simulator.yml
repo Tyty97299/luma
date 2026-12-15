@@ -107,7 +107,7 @@ jobs:
           xcodebuild test-without-building \
             -project Luma.xcodeproj \
             -scheme Luma \
-            -destination "id=$UDID" \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath build-sim \
             -only-testing:LumaUITests/LumaUITests/testMainScreens \
             -resultBundlePath results/main.xcresult \
@@ -192,7 +192,12 @@ jobs:
               for entry in walk(data):
                   src = os.path.join(out, entry["exportedFileName"])
                   raw_name = entry.get("suggestedHumanReadableName") or entry.get("name") or entry["exportedFileName"]
-                  name = os.path.basename(str(raw_name)).strip().replace(" ", "-")
+                  base = os.path.basename(str(raw_name))
+                  if base.startswith(("Screen-Recording", "Synthesized-Event")):
+                      continue
+                  if os.path.exists(src) and os.path.getsize(src) > 8 * 1024 * 1024:
+                      continue
+                  name = base.strip().replace(" ", "-")
                   if not name.lower().endswith(".png"):
                       name += ".png"
                   if os.path.exists(src):
