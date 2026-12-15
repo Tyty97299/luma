@@ -51,8 +51,8 @@ struct FrameAligner {
         let scaled = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         let width = max(8, Int(scaled.extent.width.rounded(.down)))
         let height = max(8, Int(scaled.extent.height.rounded(.down)))
-        // RGBA8 is supported by every CoreImage renderer; L8 rendering was
-        // not reliable on macOS 26 and trapped during the picture check.
+        // Render RGBA8 and compute Rec. 709 luma from it, so the plane comes
+        // from the same RGB pixels the merge later uses.
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
         let moved = scaled.transformed(by: CGAffineTransform(translationX: -scaled.extent.origin.x,

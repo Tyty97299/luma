@@ -362,8 +362,11 @@ final class EngineAlignmentPictureTests: XCTestCase {
             return
         }
         let estimate = FrameAligner.estimateTransform(reference: referencePlane, target: targetPlane)
+        // The rotation expands the image extent slightly; crop it back to the
+        // reference frame before comparing planes pixel for pixel.
         let alignedImage = FrameAligner.aligned(target, transform: estimate, referenceExtent: reference.extent,
                                                 planeWidth: referencePlane.width, planeHeight: referencePlane.height)
+            .cropped(to: reference.extent)
         guard let alignedPlane = FrameAligner.lumaPlane(from: alignedImage, context: context) else {
             XCTFail("could not render the aligned plane")
             return
@@ -372,7 +375,10 @@ final class EngineAlignmentPictureTests: XCTestCase {
         var normA: Double = 0
         var normB: Double = 0
         var error: Double = 0
-        for index in alignedPlane.values.indices {
+        XCTAssertEqual(alignedPlane.width, referencePlane.width)
+        XCTAssertEqual(alignedPlane.height, referencePlane.height)
+        let count = min(alignedPlane.values.count, referencePlane.values.count)
+        for index in 0..<count {
             let a = Double(referencePlane.values[index])
             let b = Double(alignedPlane.values[index])
             dot += a * b
@@ -381,7 +387,7 @@ final class EngineAlignmentPictureTests: XCTestCase {
             error += (a - b) * (a - b)
         }
         let correlation = dot / sqrt(max(normA * normB, 1e-12))
-        let rms = sqrt(error / Double(alignedPlane.values.count)) * 255
+        let rms = sqrt(error / Double(max(count, 1))) * 255
         let text = String(format: "CoreImage path (CIImage -> lumaPlane -> estimateTransform -> aligned -> lumaPlane): estimated shift (%.3f, %.3f) px, rotation %.3f deg, correlation with reference %.4f, RMS difference %.3f/255.", estimate.dx, estimate.dy, estimate.rotationDegrees, correlation, rms)
         PictureReport.section("Frame alignment CoreImage path", text)
         XCTAssertEqual(estimate.dx, dx, accuracy: 0.75, "CoreImage estimated dx")
