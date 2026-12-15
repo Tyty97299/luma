@@ -1,0 +1,260 @@
+name: Run Luma on iOS Simulator
+
+# Boots an iPhone simulator, builds the app and UI test bundle, installs and
+# launches the app, taps every screen reachable without a camera by its
+# accessibility label or identifier, checks for clipping, and saves one named
+# screenshot per screen. Fails on a crash, a missing screen or a clipped control.
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: luma-simulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    name: Run Luma on iOS Simulator
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Select and boot an iPhone simulator
+        id: sim
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 - <<'PY'
+          import json, sys
+          data = json.load(sys.stdin)["devices"]
+          candidates = []
+          for runtime, devices in data.items():
+              if "iOS" not in runtime:
+                  continue
+              for device in devices:
+                  if device.get("isAvailable") and "iPhone" in device.get("name", ""):
+                      candidates.append((runtime, device["name"], device["udid"]))
+          if not candidates:
+              sys.exit("no available iPhone simulator")
+          candidates.sort(reverse=True)
+          preferred = [c for c in candidates if c[1] in ("iPhone 16e", "iPhone 16", "iPhone 17e", "iPhone 17")]
+          runtime, name, udid = (preferred or candidates)[0]
+          print(udid)
+          print("Selected %s (%s) %s" % (name, runtime, udid), file=sys.stderr)
+          PY
+          )
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 || true
+
+      - name: Build app and UI tests for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project Luma.xcodeproj \
+            -scheme Luma \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build-sim \
+            2>&1 | tee /tmp/simulator-build.log
+
+      - name: Install app and check a cold launch
+        run: |
+          set -euo pipefail
+          UDID="${{ steps.sim.outputs.udid }}"
+          APP=$(find build-sim/Build/Products/Debug-iphonesimulator -maxdepth 1 -name 'Luma.app' -print -quit)
+          test -n "$APP"
+          test -d "$APP"
+          echo "App bundle: $APP"
+          mkdir -p screenshots results
+          xcrun simctl uninstall "$UDID" com.tyty97299.luma || true
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl privacy "$UDID" grant camera com.tyty97299.luma
+          xcrun simctl privacy "$UDID" grant photos com.tyty97299.luma
+          xcrun simctl launch "$UDID" com.tyty97299.luma
+          sleep 4
+          xcrun simctl io "$UDID" screenshot screenshots/00-cold-launch.png
+          if ! xcrun simctl spawn "$UDID" launchctl list | grep -q "UIKitApplication:com.tyty97299.luma"; then
+            echo "::error title=Simulator::app is not running 4 seconds after launch"
+            exit 1
+          fi
+          xcrun simctl terminate "$UDID" com.tyty97299.luma
+
+      - name: Run main screens UI test (launch, settings, calibration, compare, gallery)
+        run: |
+          set -o pipefail
+          xcrun simctl privacy "${{ steps.sim.outputs.udid }}" grant camera com.tyty97299.luma
+          xcrun simctl privacy "${{ steps.sim.outputs.udid }}" grant photos com.tyty97299.luma
+          xcodebuild test-without-building \
+            -project Luma.xcodeproj \
+            -scheme Luma \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build-sim \
+            -only-testing:LumaUITests/LumaUITests/testMainScreens \
+            -resultBundlePath results/main.xcresult \
+            2>&1 | tee /tmp/ui-main.log
+
+      - name: Run camera-denied UI test
+        run: |
+          set -o pipefail
+          UDID="${{ steps.sim.outputs.udid }}"
+          xcrun simctl privacy "$UDID" revoke camera com.tyty97299.luma
+          xcrun simctl privacy "$UDID" grant photos com.tyty97299.luma
+          xcodebuild test-without-building \
+            -project Luma.xcodeproj \
+            -scheme Luma \
+            -destination "id=$UDID" \
+            -derivedDataPath build-sim \
+            -only-testing:LumaUITests/LumaUITests/testCameraDenied \
+            -resultBundlePath results/camera-denied.xcresult \
+            2>&1 | tee /tmp/ui-camera-denied.log
+
+      - name: Run photos-denied UI test
+        run: |
+          set -o pipefail
+          UDID="${{ steps.sim.outputs.udid }}"
+          xcrun simctl privacy "$UDID" grant camera com.tyty97299.luma
+          xcrun simctl privacy "$UDID" revoke photos com.tyty97299.luma
+          xcodebuild test-without-building \
+            -project Luma.xcodeproj \
+            -scheme Luma \
+            -destination "id=$UDID" \
+            -derivedDataPath build-sim \
+            -only-testing:LumaUITests/LumaUITests/testPhotosDenied \
+            -resultBundlePath results/photos-denied.xcresult \
+            2>&1 | tee /tmp/ui-photos-denied.log
+
+      - name: Export screenshots and check every screen was captured
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, json, os, shutil, subprocess, sys
+
+          os.makedirs("screenshots", exist_ok=True)
+          exported = []
+
+          for result in sorted(glob.glob("results/*.xcresult")):
+              out = result + ".attachments"
+              proc = subprocess.run(
+                  ["xcrun", "xcresulttool", "export", "attachments", "--path", result, "--output-path", out],
+                  text=True, capture_output=True)
+              print("export", result, "exit", proc.returncode)
+              if proc.stdout.strip():
+                  print(proc.stdout.strip()[-2000:])
+              if proc.stderr.strip():
+                  print(proc.stderr.strip()[-2000:])
+              manifest = os.path.join(out, "manifest.json")
+              if not os.path.exists(manifest):
+                  print("no manifest in", out)
+                  continue
+              data = json.load(open(manifest, encoding="utf-8"))
+
+              def walk(obj):
+                  if isinstance(obj, dict):
+                      if "exportedFileName" in obj:
+                          yield obj
+                      for value in obj.values():
+                          yield from walk(value)
+                  elif isinstance(obj, list):
+                      for value in obj:
+                          yield from walk(value)
+
+              for entry in walk(data):
+                  src = os.path.join(out, entry["exportedFileName"])
+                  raw_name = entry.get("suggestedHumanReadableName") or entry.get("name") or entry["exportedFileName"]
+                  name = os.path.basename(str(raw_name)).strip().replace(" ", "-")
+                  if not name.lower().endswith(".png"):
+                      name += ".png"
+                  if os.path.exists(src):
+                      shutil.copyfile(src, os.path.join("screenshots", name))
+                      exported.append((name, os.path.getsize(src)))
+
+          expected = [
+              "00-cold-launch", "01-launch", "02-settings",
+              "03-settings-calibration", "03b-settings-permissions",
+              "04-calibration", "05-calibration-empty",
+              "06-compare", "07-compare-empty", "08-gallery-empty",
+              "09-camera-denied-card", "10-camera-denied-empty",
+              "11-photos-denied-card", "12-photos-denied-settings",
+          ]
+          missing, tiny = [], []
+          for name in expected:
+              path = os.path.join("screenshots", name + ".png")
+              if not os.path.exists(path):
+                  missing.append(name)
+              elif os.path.getsize(path) < 10000:
+                  tiny.append(name)
+          print("Exported:", sorted(set(n for n, _ in exported)))
+          print("Screenshot files:", sorted(os.listdir("screenshots")))
+          if missing:
+              print("::error title=Screenshots::missing screenshots: " + ", ".join(missing))
+          if tiny:
+              print("::error title=Screenshots::screenshots too small or blank: " + ", ".join(tiny))
+          if missing or tiny:
+              sys.exit(1)
+          with open("screenshots/README.txt", "w", encoding="utf-8") as f:
+              for name in expected:
+                  path = os.path.join("screenshots", name + ".png")
+                  f.write("%s.png %d bytes\n" % (name, os.path.getsize(path)))
+          print("All %d expected screenshots are present and non-trivial." % len(expected))
+          PY
+
+      - name: Report simulator errors
+        if: failure()
+        run: |
+          set +e
+          for log in /tmp/simulator-build.log /tmp/ui-main.log /tmp/ui-camera-denied.log /tmp/ui-photos-denied.log; do
+            [ -f "$log" ] || continue
+            echo "### $log"
+            grep -E "error:|XCTAssert|failed|Test Case .* (failed|passed)|TEST (FAILED|SUCCEEDED)|BUILD FAILED|crash" "$log" | tail -n 30 | sed 's/%/%25/g' | while IFS= read -r line; do
+              echo "::error title=Simulator::${line}"
+            done
+          done
+
+      - name: Summarize simulator run
+        if: always()
+        run: |
+          {
+            echo "### Luma simulator run"
+            echo ""
+            for log in /tmp/ui-main.log /tmp/ui-camera-denied.log /tmp/ui-photos-denied.log; do
+              [ -f "$log" ] || continue
+              echo "- $(basename "$log"): $(grep -E 'Test Suite .* (passed|failed)|Executed [0-9]+ tests' "$log" | tail -n 2 | tr '\n' ' ')"
+            done
+            echo ""
+            echo "| Screenshot | Bytes |"
+            echo "| --- | --- |"
+            for shot in screenshots/*.png; do
+              [ -f "$shot" ] || continue
+              echo "| $(basename "$shot") | $(stat -f%z "$shot") |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload simulator screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulator-screenshots
+          path: screenshots/
+          if-no-files-found: warn
+          retention-days: 90
+
+      - name: Upload simulator logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulator-logs
+          path: |
+            /tmp/simulator-build.log
+            /tmp/ui-main.log
+            /tmp/ui-camera-denied.log
+            /tmp/ui-photos-denied.log
+          if-no-files-found: warn
+          retention-days: 90
