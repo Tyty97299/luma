@@ -118,7 +118,7 @@ fine/coarse sigmas) and `skinStrength`; both `LumaEngine` and the bench call it.
 - **Flat field** (0.18 grey, vignette `1 - 0.45 r^2`; uncorrected 0.0998–0.1800,
   spread 44.5%): after real `luma_flat_field` with 1/vignette gain, 0.1798–0.1801,
   spread **0.14%**, worst deviation 0.0002 (0.05/255), colour cast 0.00000.
-  Constant colour gain (1.05, 1.00, 0.95): centre (0.1890, 10.1801, 0.1710)
+  Constant colour gain (1.05, 1.00, 0.95): centre (0.1890, 0.1801, 0.1710)
   against expected (0.1890, 0.1800, 0.1710). Limit: one luminance gain per pixel
   times a constant colour gain; per-channel colour vignette is not corrected.
 - **Skin** (`luma_skin` at 0.85): hue held (light −0.06°, medium +0.04°, deep
