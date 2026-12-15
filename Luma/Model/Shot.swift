@@ -1,5 +1,5 @@
-import CoreGraphics
 import Foundation
+import CoreGraphics
 
 /// One photo taken with Luma, as stored on disk and in the photo library.
 struct Shot: Identifiable, Codable, Hashable, Sendable {
@@ -27,6 +27,10 @@ struct Shot: Identifiable, Codable, Hashable, Sendable {
     var mergeNote: String?
     var developMilliseconds: Int
     var engineSource: String
+    /// The shooting mode, when the shot came from a low-light mode.
+    var mode: String? = nil
+    /// The calibration that was applied, when one was.
+    var calibration: String? = nil
 
     var pixelText: String { "\(pixelWidth) x \(pixelHeight)" }
     var megapixelText: String { String(format: "%.1f MP", Double(pixelWidth * pixelHeight) / 1_000_000) }
@@ -43,6 +47,10 @@ struct CapturedFrame {
     var focalLengthMM: Double
     var lensName: String
     var exposureBias: Float
+    /// Degrees per second while the frame was shot. Zero when motion is unknown.
+    var motionScore: Double = 0
+    /// Seconds since boot, from the motion clock.
+    var timestamp: TimeInterval = 0
 }
 
 /// What one shutter press produced.
@@ -52,6 +60,7 @@ struct CaptureBundle {
     var usedNightStack: Bool
     var usedHDRStack: Bool
     var note: String?
+    var mode: CaptureMode = .photo
 }
 
 /// What the engine returned.

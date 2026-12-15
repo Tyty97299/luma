@@ -1,0 +1,59 @@
+import Foundation
+
+/// One place that turns a capture bundle into a saved shot.
+///
+/// The camera screen and the intervalometer both use it, so the engine request
+/// and the save rules cannot drift apart.
+@MainActor
+enum ShotPipeline {
+    static func developAndSave(bundle: CaptureBundle,
+                               settings: LumaSettings,
+                               camera: CameraController,
+                               library: ShotLibrary,
+                               calibration: CalibrationStore,
+                               tuning: LensTuningStore,
+                               progress: @escaping (Double, String) -> Void) async throws -> Shot {
+        guard bundle.frames.isEmpty == false else { throw CaptureError.emptyFrame }
+        let reference = bundle.frames[min(max(bundle.referenceIndex, 0), bundle.frames.count - 1)]
+        let output = FileManager.default.temporaryDirectory
+            .appendingPathComponent("luma-final-\(UUID().uuidString).heic")
+
+        let lensID = camera.currentLensID
+        let zoom = camera.currentLensZoom
+        let denoise = settings.effectiveDenoise(iso: reference.iso)
+        let request = LumaEngine.Request(bundle: bundle,
+                                         look: settings.look,
+                                         denoise: denoise,
+                                         detail: settings.detail,
+                                         hdrEnabled: settings.hdrStack,
+                                         nightEnabled: settings.nightStack,
+                                         manualKelvin: camera.useManualWhiteBalance ? camera.manualKelvin : nil,
+                                         outputURL: output,
+                                         mode: bundle.mode,
+                                         lensID: lensID,
+                                         lensZoom: zoom,
+                                         tuning: tuning.tuning(for: lensID, displayZoom: zoom),
+                                         calibration: calibration.snapshot(lensID: lensID, iso: reference.iso),
+                                         skinProtect: true,
+                                         budget: camera.budget)
+
+        let developed = try await Task.detached(priority: .userInitiated) {
+            try LumaEngine.shared.develop(request) { value, text in
+                DispatchQueue.main.async {
+                    progress(value, text)
+                }
+            }
+        }.value
+
+        let wantsRaw = settings.outputFormat != .heif && camera.capabilities.hasRaw
+        return try await library.save(developed: developed,
+                                      heifURL: output,
+                                      rawURL: wantsRaw ? reference.url : nil,
+                                      bundle: bundle,
+                                      look: settings.look,
+                                      denoise: denoise,
+                                      format: wantsRaw ? settings.outputFormat : .heif,
+                                      keepRaw: settings.keepRawForReDevelop,
+                                      mode: bundle.mode)
+    }
+}

@@ -101,7 +101,11 @@ final class LumaSettings: ObservableObject {
     @Published var look: Look { didSet { save() } }
     /// 0 = off, 1 = strong. The engine scales this by ISO as well.
     @Published var denoise: Double { didSet { save() } }
+    /// 0 = keep the grain, 1 = maximum detail. The engine scales the detail stage.
+    @Published var detail: Double { didSet { save() } }
     @Published var autoDenoise: Bool { didSet { save() } }
+    /// Shoot three stills and keep the sharpest. Off by default.
+    @Published var bestShot: Bool { didSet { save() } }
     @Published var hdrStack: Bool { didSet { save() } }
     @Published var nightStack: Bool { didSet { save() } }
     @Published var outputFormat: OutputFormat { didSet { save() } }
@@ -117,13 +121,16 @@ final class LumaSettings: ObservableObject {
     private struct Stored: Codable {
         var look: String
         var denoise: Double
+        var detail: Double?
         var autoDenoise: Bool
+        var bestShot: Bool?
         var hdrStack: Bool
         var nightStack: Bool
         var outputFormat: String
         var maxResolution: Bool
         var grid: Bool
         var level: Bool
+        var mirrorFront: Bool
         var timerSeconds: Int
         var showHistogram: Bool
         var keepRawForReDevelop: Bool
@@ -132,13 +139,16 @@ final class LumaSettings: ObservableObject {
     init() {
         look = .standard
         denoise = 0.45
+        detail = 0.5
         autoDenoise = true
+        bestShot = false
         hdrStack = true
         nightStack = true
         outputFormat = .heif
         maxResolution = true
         grid = false
         level = true
+        mirrorFront = true
         timerSeconds = 0
         showHistogram = true
         keepRawForReDevelop = true
@@ -147,20 +157,23 @@ final class LumaSettings: ObservableObject {
               let stored = try? JSONDecoder().decode(Stored.self, from: data) else { return }
         look = Look(rawValue: stored.look) ?? .standard
         denoise = stored.denoise
+        detail = stored.detail ?? 0.5
         autoDenoise = stored.autoDenoise
+        bestShot = stored.bestShot ?? false
         hdrStack = stored.hdrStack
         nightStack = stored.nightStack
         outputFormat = OutputFormat(rawValue: stored.outputFormat) ?? .heif
         maxResolution = stored.maxResolution
         grid = stored.grid
         level = stored.level
+        mirrorFront = stored.mirrorFront
         timerSeconds = stored.timerSeconds
         showHistogram = stored.showHistogram
         keepRawForReDevelop = stored.keepRawForReDevelop
     }
 
     /// The denoise strength handed to the engine, after the auto rule.
-    /// Auto is gentler in bright light, stronger in shadow, and never above 0.9.
+    /// Auto is gentler in bright light, stronger in shadow, and never above 0.85.
     func effectiveDenoise(iso: Float) -> Double {
         guard autoDenoise else { return min(max(denoise, 0), 1) }
         let isoFactor = min(max((Double(iso) - 80) / 3000, 0), 1)
@@ -171,13 +184,16 @@ final class LumaSettings: ObservableObject {
     private func save() {
         let stored = Stored(look: look.rawValue,
                             denoise: denoise,
+                            detail: detail,
                             autoDenoise: autoDenoise,
+                            bestShot: bestShot,
                             hdrStack: hdrStack,
                             nightStack: nightStack,
                             outputFormat: outputFormat.rawValue,
                             maxResolution: maxResolution,
                             grid: grid,
                             level: level,
+                            mirrorFront: mirrorFront,
                             timerSeconds: timerSeconds,
                             showHistogram: showHistogram,
                             keepRawForReDevelop: keepRawForReDevelop)
