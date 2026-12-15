@@ -39,10 +39,20 @@ final class LumaUITests: XCTestCase {
         assertControl(settingsButton, "Launch: Settings button")
         XCTAssertFalse(app.staticTexts["permissions-title"].exists, "Permission card still covers the camera screen")
 
+        // Tap a chrome control first: it must work and must bring the faded chrome back.
+        let proMode = app.buttons["Pro"]
+        assertControl(proMode, "Launch: Pro mode button")
+        proMode.tap()
+        assertOnScreen(app.staticTexts["MANUAL"], "Camera: Pro mode label")
+        let photoMode = app.buttons["Photo"]
+        assertControl(photoMode, "Camera: Photo mode button")
+        photoMode.tap()
+        assertOnScreen(app.staticTexts["AUTO"], "Camera: Auto mode label")
+        takeScreenshot("01-launch")
+
         let galleryButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Gallery,'")).firstMatch
         assertControl(galleryButton, "Launch: Gallery button")
         assertControl(app.buttons["Take photo"], "Launch: Take photo button")
-        takeScreenshot("01-launch")
 
         // Settings
         settingsButton.tap()
