@@ -1,0 +1,68 @@
+# Decisions
+
+Short records. Each one says what was chosen, what was not, and why.
+
+## D01 — Swift 5 language mode, minimal strict concurrency
+
+The app must compile on the first CI run without a device to test on. Swift 6
+mode adds actor-isolation errors that cannot be checked here. The code still
+keeps UI work on the main actor and engine work off it.
+
+## D02 — One app target, no App Group, no entitlements
+
+A free Apple ID re-signs the app every 7 days. App Groups and special
+entitlements are unreliable there. Luma keeps its files in its own container and
+needs nothing extra.
+
+## D03 — Bayer DNG, not ProRAW
+
+ProRAW is Apple's format and is closed to third-party apps. Luma asks
+AVFoundation for the Bayer RAW pixel format and develops that itself.
+
+## D04 — The system decoder is a fallback, and the app says so
+
+When the DNG is compressed or tiled in a way the reader does not support, the
+app uses `CIRAWFilter` with every Apple adjustment at zero. The photo details
+name the path. This is honest and keeps the app working on every iPhone.
+
+## D05 — Brackets lock focus and white balance
+
+A bracket that drifts cannot be merged. Focus, white balance and exposure are
+locked for the duration, then restored.
+
+## D06 — Mean stack for Night, fusion for HDR, max for Long Exposure
+
+Night frames share one exposure, so a mean is the honest merge and cuts noise by
+sqrt(n). HDR frames differ in exposure, so a weighted fusion keeps highlights
+and shadows. Long exposure wants the brightest sample per pixel.
+
+## D07 — Tiles, not one big allocation
+
+A 48 MP stack does not fit in memory. Fusion and stacking run in tiles with a
+byte ceiling. The plan is pure arithmetic, so it can be checked without a phone.
+
+## D08 — No upscaling, ever
+
+The preview ring buffer is 1080p. It is used to reject blur and to score a
+burst, never as a still. A 1080p frame stretched to 12 MP would be invented
+detail.
+
+## D09 — Calibration is opt-in and per device
+
+Dark and flat frames depend on the actual sensor and lens. The app stores them
+per lens ID on the phone. Nothing is shipped as a fake profile.
+
+## D10 — Cinema tools are overlays, not filters
+
+Focus peaking, zebras and false colour are drawn over the preview. They never
+change the saved photo.
+
+## D11 — Thermal state lowers the work, not the honesty
+
+When the phone is hot or the battery is low, Luma lowers the frame count or the
+resolution and says so before the shot. It does not pretend the frame is there.
+
+## D12 — No release tonight
+
+The owner installs tomorrow. CI builds only on a tag or a manual run with
+`publish = true`. A push to main publishes nothing.

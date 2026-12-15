@@ -1,0 +1,54 @@
+# Luma roadmap
+
+Version line: 1.0.x until the owner installs a build. No release is published
+tonight. The CI workflow stays in the repo and publishes only on a tag or a
+manual run with `publish = true`.
+
+## Done
+
+- [x] Public repo, Xcode project, single app target, iOS 18 deployment target.
+- [x] Liquid Glass shell: tokens, glass surfaces, haptics, accessibility labels.
+- [x] Permission pattern: ask from a live screen, show the true status, offer
+      Open Settings when denied.
+- [x] Capture session: lens discovery by field of view, largest still format,
+      Bayer DNG where offered, manual ISO/shutter/focus/Kelvin/EV.
+- [x] Own engine v1: decode, align, fuse or mean-stack, tone map, denoise,
+      detail, look, 10-bit Display P3 HEIF.
+- [x] Gallery with EXIF, re-develop from the kept RAW, share, delete.
+- [x] Compare screen: split slider and three measurements on equal pixels.
+- [x] Honest capability list, read from AVFoundation at runtime.
+- [x] CI workflow (GlassData-derived), unsigned IPA, release only on demand.
+
+## In progress (this pass)
+
+- [x] Pre-capture ring buffer of preview frames.
+- [x] Motion sampler: gyro and accelerometer per frame, blur rejection.
+- [x] Low-light modes: Night, Night Portrait, Astro, Long Exposure, Bright Night,
+      each with its own frame count, exposure ladder and stated duration.
+- [x] Own Bayer demosaic (Malvar-He-Cutler) for uncompressed DNG, with the
+      system decoder as a stated fallback.
+- [x] Dark-frame calibration: per-ISO bias map and read noise.
+- [x] Flat-field calibration: per-lens vignetting and colour shading.
+- [x] Per-lens tuning table.
+- [x] Region tone curves with skin protection.
+- [x] Tiled merge with a memory ceiling.
+- [x] Thermal and battery aware frame counts.
+- [x] Cinema overlays: focus peaking, zebras, false colour.
+- [x] Best-shot picker from a short burst.
+- [x] Intervalometer and timelapse.
+- [x] A/B tuning log in Compare.
+
+## Next
+
+- [ ] Measure on the owner's iPhone: engine time per stage, peak memory, thermal
+      drift, and the A/B numbers against the Camera app.
+- [ ] Tune the per-lens table from those numbers.
+- [ ] Decide on dual-camera capture after measuring the thermal cost.
+- [ ] Auto horizon from the gyro roll, then keystone from pitch and focal length.
+- [ ] Build and publish 1.0.1 when the owner says so.
+
+## Rules that do not change
+
+- Everything on device. No network, no account, no ads.
+- No upscaling, no invented detail, no face changes.
+- No claim of a win without a measurement.
