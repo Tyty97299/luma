@@ -89,7 +89,7 @@ struct CameraView: View {
                         .accessibilityHidden(true)
                 }
 
-                if settings.grid {
+                if settings.grid, permissions.cameraAllowed {
                     GridOverlay()
                         .ignoresSafeArea()
                         .allowsHitTesting(false)
@@ -257,6 +257,8 @@ struct CameraView: View {
                     .frame(height: 32)
                     .padding(.horizontal, 10)
                     .glassSurface(cornerRadius: 16, overDark: true)
+                    .frame(height: 44)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Cinema overlay, \(overlay.title)")
@@ -276,6 +278,8 @@ struct CameraView: View {
                     .frame(height: 32)
                     .padding(.horizontal, 10)
                     .glassSurface(cornerRadius: 16, overDark: true)
+                    .frame(height: 44)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(settings.timerSeconds > 0 ? "Timer \(settings.timerSeconds) seconds" : "Timer off")
@@ -568,7 +572,8 @@ private struct ModeRail: View {
                         .padding(.horizontal, 10)
                         .frame(height: 30)
                         .background(Capsule().fill(active ? Theme.accent : Color.white.opacity(0.10)))
-                        .contentShape(Capsule())
+                        .frame(height: 44)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(mode.title), \(mode.frameCount) frames")
@@ -577,7 +582,7 @@ private struct ModeRail: View {
             }
             .padding(.horizontal, 2)
         }
-        .frame(height: 34)
+        .frame(height: 44)
         .mask(
             HStack(spacing: 0) {
                 Rectangle().fill(.black)
@@ -630,7 +635,8 @@ private struct LensRail: View {
                         .frame(minWidth: 38, minHeight: 32)
                         .padding(.horizontal, 2)
                         .background(Capsule().fill(active ? Theme.accent : Color.clear))
-                        .contentShape(Capsule())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(lens.name) lens")
@@ -652,27 +658,31 @@ private struct ModeSwitch: View {
     @Binding var mode: CameraView.CameraMode
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(CameraView.CameraMode.allCases, id: \.self) { item in
-                Button {
-                    Haptics.select()
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { mode = item }
-                } label: {
-                    Text(item.rawValue)
-                        .font(.system(size: 10, weight: mode == item ? .bold : .medium))
-                        .foregroundStyle(mode == item ? Theme.onAccent : .white.opacity(0.75))
-                        .padding(.horizontal, 10)
-                        .frame(height: 26)
-                        .background(Capsule().fill(mode == item ? Color.white : Color.clear))
-                        .contentShape(Capsule())
+        ZStack {
+            Capsule()
+                .fill(.white.opacity(0.12))
+                .frame(height: 30)
+            HStack(spacing: 2) {
+                ForEach(CameraView.CameraMode.allCases, id: \.self) { item in
+                    Button {
+                        Haptics.select()
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { mode = item }
+                    } label: {
+                        Text(item.rawValue)
+                            .font(.system(size: 10, weight: mode == item ? .bold : .medium))
+                            .foregroundStyle(mode == item ? Theme.onAccent : .white.opacity(0.75))
+                            .padding(.horizontal, 10)
+                            .frame(height: 26)
+                            .background(Capsule().fill(mode == item ? Color.white : Color.clear))
+                            .frame(height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(item.rawValue)
+                    .accessibilityAddTraits(mode == item ? [.isButton, .isSelected] : .isButton)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(item.rawValue)
-                .accessibilityAddTraits(mode == item ? [.isButton, .isSelected] : .isButton)
             }
         }
-        .padding(2)
-        .background(Capsule().fill(.white.opacity(0.12)))
     }
 }
 
