@@ -1,6 +1,6 @@
 name: Build unsigned IPA
 
-# Publishing is deliberate. A push to main never publishes.
+# Publishing is deliberate. A push to main builds and tests, and never publishes.
 #   - Push a tag (v1.0.1) to build and attach the IPA to that release.
 #   - Or run this workflow by hand with publish = true.
 on:
@@ -15,6 +15,8 @@ on:
         type: string
         default: "v1.0.0"
   push:
+    branches:
+      - main
     tags:
       - 'v*'
 
@@ -40,7 +42,14 @@ jobs:
           xcodebuild -showsdks
 
       - name: Check the engine maths
-        run: swift test --parallel
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tee /tmp/swifttest.log
+          # A run with zero test cases is a failure, not a pass.
+          if ! grep -Eq "Executed [1-9][0-9]* tests, with 0 failures" /tmp/swifttest.log; then
+            echo "::error title=Tests::swift test ran no tests or not all passed"
+            exit 1
+          fi
 
       - name: Draw the app icons
         run: python3 Tools/make_icon.py
@@ -73,6 +82,26 @@ jobs:
           printf '%s\n' "$LINES" | while IFS= read -r line; do
             echo "::error title=Build::$line"
           done
+
+      - name: Summarize the run
+        if: always()
+        run: |
+          {
+            echo "### Luma CI"
+            echo ""
+            if [ -f /tmp/swifttest.log ]; then
+              echo "- Tests: $(grep -E 'Executed [0-9]+ tests' /tmp/swifttest.log | tail -n 1 | sed 's/^[[:space:]]*//')"
+            fi
+            if [ -f /tmp/xcodebuild.log ]; then
+              echo "- xcodebuild warnings: $(grep -c 'warning:' /tmp/xcodebuild.log || true)"
+              echo "- xcodebuild errors: $(grep -c 'error:' /tmp/xcodebuild.log || true)"
+              echo "- Build result: $(grep -E '\*\* BUILD (SUCCEEDED|FAILED) \*\*' /tmp/xcodebuild.log | tail -n 1)"
+              echo ""
+              echo '```'
+              grep -E 'warning:|error:' /tmp/xcodebuild.log | sed 's|/Users/runner/work/luma/luma/||' | sort -u | head -n 60 || true
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Package Payload into an unsigned IPA
         id: package
@@ -121,19 +150,20 @@ jobs:
           echo "Dry run: the IPA is an artifact only. No release was created."
 
       - name: Attach the IPA to a release
-        if: success() && (github.event_name == 'push' || inputs.publish == true)
+        # A branch push never reaches this step. Only a v tag or publish = true does.
+        if: success() && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish == true))
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.tag }}
           name: Luma 1.0.1 (unsigned)
           body: |
             Unsigned Luma build, made by GitHub Actions on a macOS runner.
 
             Luma is an iPhone camera with its own RAW development and its own
-            photo engine. It captures Bayer DNG where the iPhone offers it,
-            aligns and merges its own bracket or night stack, then runs its own
-            demosaic, denoise, tone curve and detail stage, and saves a 10-bit
-            Display P3 HEIF. No network, no account, no ads.
+            photo engine. It captures Bayer DNG where the iPhone offers it, runs
+            its own bracket or night stack, then its own demosaic, denoise, tone
+            curve and detail stage, and saves a 10-bit Display P3 HEIF. No
+            network, no account, no ads.
 
             Install with Sideloadly or AltStore using your own Apple ID. The app
             is not signed by Apple, so it cannot go on the App Store, and it must
