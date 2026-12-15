@@ -107,7 +107,7 @@ kernel void luma_demosaic(texture2d<uint, access::read> raw [[texture(0)]],
         float d3 = RAW_AT(1, 1) - GREEN_AT(1, 1);
         float dLo = min(min(d0, d1), min(d2, d3));
         float dHi = max(max(d0, d1), max(d2, d3));
-        opposite = green + 0.25f * (d0 + d1 + d2 + d3 - dLo - dHi);
+        float opposite = green + 0.25f * (d0 + d1 + d2 + d3 - dLo - dHi);
         rgb = color == 0 ? float3(center, green, opposite) : float3(opposite, green, center);
     } else {
         // Green site: one colour lies left/right, the other up/down. Each is
