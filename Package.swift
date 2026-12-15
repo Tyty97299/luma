@@ -20,9 +20,11 @@ let package = Package(
                 "Engine/ColorScience.swift",
                 "Engine/GeometryMath.swift",
                 "Engine/NoiseModel.swift",
+                "Engine/PhotoTuning.swift",
                 "Engine/SharpnessMath.swift",
                 "Engine/TilePlanner.swift",
-                "Model/CaptureMode.swift"
+                "Model/CaptureMode.swift",
+                "Model/Look.swift"
             ]
         ),
         .testTarget(

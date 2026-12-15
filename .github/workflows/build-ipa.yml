@@ -103,13 +103,20 @@ jobs:
         if: failure()
         run: |
           set +e
-          LINES=$(grep -E "(error:|BUILD FAILED|does not contain|cannot be found)" /tmp/xcodebuild.log | head -30 | sed 's/%/%25/g')
-          if [ -z "$LINES" ]; then
-            LINES=$(tail -n 30 /tmp/xcodebuild.log | sed 's/%/%25/g')
+          if [ -f /tmp/xcodebuild.log ]; then
+            LINES=$(grep -E "(error:|BUILD FAILED|does not contain|cannot be found)" /tmp/xcodebuild.log | head -30 | sed 's/%/%25/g')
+            if [ -z "$LINES" ]; then
+              LINES=$(tail -n 30 /tmp/xcodebuild.log | sed 's/%/%25/g')
+            fi
+            printf '%s\n' "$LINES" | while IFS= read -r line; do
+              echo "::error title=Build::$line"
+            done
           fi
-          printf '%s\n' "$LINES" | while IFS= read -r line; do
-            echo "::error title=Build::$line"
-          done
+          if [ -s /tmp/swifttest.log ]; then
+            grep -E "(error:|XCTAssert|failed)" /tmp/swifttest.log | head -30 | sed 's/%/%25/g' | while IFS= read -r line; do
+              echo "::error title=Tests::$line"
+            done
+          fi
 
       - name: Summarize the run
         if: always()
