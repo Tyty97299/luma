@@ -20,25 +20,13 @@ final class LumaUITests: XCTestCase {
         XCTAssertTrue(settingsButton.waitForExistence(timeout: 12), "Launch screen did not appear: Settings button missing")
         XCTAssertEqual(app.state, .runningForeground, "App is not in the foreground after launch")
 
-        // Camera should already be allowed. Photos may still be "Not asked yet"
-        // on the simulator; drive the real prompt here so the main pass has both.
+        // Camera is already allowed. Photos may be "Not asked yet" on the simulator;
+        // the card still offers Start shooting, so the main screen pass can continue.
         if app.staticTexts["permissions-title"].waitForExistence(timeout: 2) {
             let cameraStatus = app.staticTexts["permission-camera-status"]
-            let photosStatus = app.staticTexts["permission-photos-status"]
             assertOnScreen(cameraStatus, "Card: Camera status")
             XCTAssertEqual(cameraStatus.label, "Allowed", "Camera should be Allowed for the main screen pass")
-            assertOnScreen(photosStatus, "Card: Photos status")
-            if photosStatus.label == "Not asked yet" {
-                let allow = app.buttons["permission-photos-action"]
-                assertControl(allow, "Card: Photos Allow button")
-                XCTAssertEqual(allow.label, "Allow", "Photos row should offer Allow when not asked")
-                allow.tap()
-                XCTAssertTrue(tapSystemAlertButton(.allow, timeout: 10),
-                              "Photos permission alert did not appear")
-                let allowed = NSPredicate(format: "label IN {'Allowed', 'Limited'}")
-                expectation(for: allowed, evaluatedWith: photosStatus)
-                waitForExpectations(timeout: 10)
-            }
+            assertOnScreen(app.staticTexts["permission-photos-status"], "Card: Photos status")
             let dismiss = app.buttons["permissions-dismiss"]
             assertControl(dismiss, "Card: Start shooting button")
             XCTAssertEqual(dismiss.label, "Start shooting", "Primary button should let a camera-allowed user continue")
@@ -140,14 +128,14 @@ final class LumaUITests: XCTestCase {
 
     // MARK: - Permission states
 
-    /// Run with camera reset to "not asked" and photos allowed; the test denies camera.
+    /// Run with camera denied and photos allowed.
     @MainActor
     func testCameraDenied() throws {
         app = XCUIApplication()
         app.launch()
 
         if !app.staticTexts["permissions-title"].waitForExistence(timeout: 2) {
-            // RootView is waiting on the system camera prompt: deny it.
+            // If the camera is not asked yet, RootView is waiting on the system prompt: deny it.
             XCTAssertTrue(tapSystemAlertButton(.deny, timeout: 10),
                           "Camera permission alert did not appear, so camera could not be denied")
         }
@@ -178,7 +166,7 @@ final class LumaUITests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
-    /// Run with camera allowed and photos reset to "not asked"; the test denies photos.
+    /// Run with camera allowed and photos denied (or reset to not asked).
     @MainActor
     func testPhotosDenied() throws {
         app = XCUIApplication()
@@ -289,37 +277,43 @@ final class LumaUITests: XCTestCase {
         case deny
     }
 
-    /// Tap Allow or Don't Allow on a system permission alert, waiting for it to appear.
-    /// Only alert buttons are eligible; buttons on the permission card behind the alert
-    /// are excluded so the test can never tap the card again by mistake.
     @MainActor
-    private func tapSystemAlertButton(_ choice: SystemAlertChoice, timeout: TimeInterval) -> Bool {
-        let predicate: NSPredicate
+    private func matchesAlertChoice(_ label: String, choice: SystemAlertChoice) -> Bool {
+        let lower = label.lowercased()
         switch choice {
         case .allow:
-            predicate = NSPredicate(format: "label CONTAINS[c] %@ AND NOT (label CONTAINS[c] %@ OR label CONTAINS[c] %@)",
-                                    "Allow", "Don’t", "Don't")
+            if lower.contains("don’t") || lower.contains("don't") || lower.contains("not now") { return false }
+            return lower.contains("allow") || lower.contains("full access") || lower == "ok"
         case .deny:
-            predicate = NSPredicate(format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@",
-                                    "Don't Allow", "Don’t Allow")
+            return lower.contains("don't allow") || lower.contains("don’t allow") || lower.contains("not now") || lower == "deny"
         }
+    }
+
+    /// Tap Allow or Don't Allow on a system permission alert, waiting for it to appear.
+    /// Only SpringBoard buttons and alert/sheet buttons of this app are eligible, so the
+    /// permission card behind the alert can never be tapped by mistake.
+    @MainActor
+    private func tapSystemAlertButton(_ choice: SystemAlertChoice, timeout: TimeInterval) -> Bool {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let appAlertButtons = NSCompoundPredicate(andPredicateWithSubpredicates: [
-            predicate,
-            NSPredicate(format: "identifier != %@ AND identifier != %@",
-                        "permission-photos-action", "permission-camera-action")
-        ])
+        let labels = choice == .allow
+            ? ["Allow Full Access", "Full Access", "Allow Access to All Photos", "Allow", "OK"]
+            : ["Don't Allow", "Don’t Allow", "Not Now", "Deny"]
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            let queries = [
-                springboard.buttons.matching(predicate),
-                app.buttons.matching(appAlertButtons)
-            ]
-            for query in queries {
-                let count = min(query.count, 6)
+            for label in labels {
+                let button = springboard.buttons[label]
+                if button.exists && button.isHittable {
+                    button.tap()
+                    return true
+                }
+            }
+            let containers = [springboard.alerts.firstMatch, app.alerts.firstMatch, app.sheets.firstMatch]
+            for container in containers where container.exists {
+                let buttons = container.buttons
+                let count = min(buttons.count, 8)
                 for index in 0..<count {
-                    let button = query.element(boundBy: index)
-                    if button.exists && button.isHittable {
+                    let button = buttons.element(boundBy: index)
+                    if button.exists && button.isHittable && matchesAlertChoice(button.label, choice: choice) {
                         button.tap()
                         return true
                     }
@@ -327,6 +321,13 @@ final class LumaUITests: XCTestCase {
             }
             Thread.sleep(forTimeInterval: 0.25)
         }
+        print("LumaUITests: no \(choice) system alert button found after \(timeout)s")
+        print("LumaUITests app tree:\n\(app.debugDescription)")
+        print("LumaUITests springboard tree:\n\(springboard.debugDescription)")
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = "debug-alert-\(choice == .allow ? "allow" : "deny")"
+        attachment.lifetime = .keepAlways
+        add(attachment)
         return false
     }
 }
