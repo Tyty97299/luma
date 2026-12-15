@@ -1,0 +1,219 @@
+import XCTest
+
+/// Simulator UI proof: launch, reach every screen without a camera, and prove
+/// that the permission and empty states each show a way forward.
+final class LumaUITests: XCTestCase {
+    private var app: XCUIApplication!
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        app = XCUIApplication()
+    }
+
+    // MARK: - Screens reachable with permissions granted
+
+    func testMainScreens() throws {
+        app.launch()
+
+        let settingsButton = app.buttons["Settings"]
+        XCTAssertTrue(settingsButton.waitForExistence(timeout: 12), "Launch screen did not appear: Settings button missing")
+        XCTAssertEqual(app.state, .runningForeground, "App is not in the foreground after launch")
+        XCTAssertFalse(app.staticTexts["permissions-title"].exists, "Permission card appeared even though both permissions were granted")
+
+        let galleryButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Gallery,'")).firstMatch
+        assertControl(settingsButton, "Launch: Settings button")
+        assertControl(galleryButton, "Launch: Gallery button")
+        assertControl(app.buttons["Take photo"], "Launch: Take photo button")
+        takeScreenshot("01-launch")
+
+        // Settings
+        settingsButton.tap()
+        let settingsDone = app.navigationBars["Settings"].buttons["Done"]
+        XCTAssertTrue(settingsDone.waitForExistence(timeout: 8), "Settings screen did not appear")
+        assertControl(settingsDone, "Settings: Done")
+        XCTAssertTrue(app.staticTexts["Look"].exists, "Settings content missing (Look panel)")
+        takeScreenshot("02-settings")
+
+        // Calibration, reached from Settings
+        let openCalibration = app.buttons["Open calibration"]
+        reveal(openCalibration)
+        assertControl(openCalibration, "Settings: Open calibration button")
+        takeScreenshot("03-settings-calibration")
+
+        openCalibration.tap()
+        let calibrationDone = app.navigationBars["Calibration"].buttons["Done"]
+        XCTAssertTrue(calibrationDone.waitForExistence(timeout: 8), "Calibration screen did not appear")
+        assertControl(calibrationDone, "Calibration: Done")
+        takeScreenshot("04-calibration")
+
+        let nothingYet = app.staticTexts["Nothing yet."]
+        reveal(nothingYet)
+        assertOnScreen(nothingYet, "Calibration: empty state")
+        XCTAssertTrue(app.buttons["Capture dark frames"].exists, "Calibration: no way to capture dark frames")
+        XCTAssertTrue(app.buttons["Capture flat field"].exists, "Calibration: no way to capture a flat field")
+        takeScreenshot("05-calibration-empty")
+
+        calibrationDone.tap()
+        XCTAssertTrue(openCalibration.waitForExistence(timeout: 8), "Did not return to Settings from Calibration")
+
+        // Permissions panel in Settings shows both live statuses
+        let permissionNote = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'A denied permission cannot ask again'")).firstMatch
+        reveal(permissionNote)
+        assertOnScreen(permissionNote, "Settings: Permissions panel")
+        takeScreenshot("03b-settings-permissions")
+
+        // Compare empty state
+        let openCompare = app.buttons["Open Compare"]
+        reveal(openCompare)
+        assertControl(openCompare, "Settings: Open Compare button")
+        openCompare.tap()
+        let compareDone = app.navigationBars["Compare"].buttons["Done"]
+        XCTAssertTrue(compareDone.waitForExistence(timeout: 8), "Compare screen did not appear")
+        assertControl(compareDone, "Compare: Done")
+        assertControl(app.buttons["Choose a photo"], "Compare: Choose a photo")
+        takeScreenshot("06-compare")
+
+        let waiting = app.staticTexts["Waiting for two photos"]
+        reveal(waiting)
+        assertOnScreen(waiting, "Compare: empty state")
+        XCTAssertTrue(app.staticTexts["No Luma photos yet."].exists, "Compare: empty Luma picker message missing")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'No saved results yet'")).firstMatch.exists,
+                      "Compare: tuning log empty message missing")
+        takeScreenshot("07-compare-empty")
+
+        compareDone.tap()
+        XCTAssertTrue(openCompare.waitForExistence(timeout: 8), "Did not return to Settings from Compare")
+        let done = app.navigationBars["Settings"].buttons["Done"]
+        assertControl(done, "Settings: Done after Compare")
+        done.tap()
+
+        // Gallery empty state
+        XCTAssertTrue(settingsButton.waitForExistence(timeout: 8), "Did not return to camera from Settings")
+        let gallery = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Gallery,'")).firstMatch
+        assertControl(gallery, "Camera: Gallery button")
+        gallery.tap()
+        let galleryDone = app.navigationBars["Luma photos"].buttons["Done"]
+        XCTAssertTrue(galleryDone.waitForExistence(timeout: 8), "Gallery screen did not appear")
+        assertControl(galleryDone, "Gallery: Done")
+        let noPhotos = app.staticTexts["No photos yet"]
+        assertOnScreen(noPhotos, "Gallery: empty state")
+        takeScreenshot("08-gallery-empty")
+
+        galleryDone.tap()
+        XCTAssertTrue(settingsButton.waitForExistence(timeout: 8), "Did not return to camera from Gallery")
+        XCTAssertEqual(app.state, .runningForeground, "App left the foreground during the main screen pass")
+    }
+
+    // MARK: - Permission states
+
+    /// Run with camera denied and photos granted (simctl privacy revoke camera).
+    func testCameraDenied() throws {
+        app.launch()
+
+        let title = app.staticTexts["permissions-title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 12), "Camera-denied permission card did not appear")
+        XCTAssertEqual(app.state, .runningForeground)
+
+        let cameraStatus = app.staticTexts["permission-camera-status"]
+        let cameraAction = app.buttons["permission-camera-action"]
+        let dismiss = app.buttons["permissions-dismiss"]
+        assertOnScreen(cameraStatus, "Card: Camera status")
+        XCTAssertEqual(cameraStatus.label, "Denied", "Camera status is not Denied")
+        assertControl(cameraAction, "Card: Camera Settings button")
+        XCTAssertEqual(cameraAction.label, "Settings", "Camera row does not offer Open Settings")
+        assertControl(dismiss, "Card: Not now button")
+        XCTAssertEqual(dismiss.label, "Not now", "Dismiss button should be Not now when camera is off")
+        takeScreenshot("09-camera-denied-card")
+
+        dismiss.tap()
+        let emptyTitle = app.staticTexts["Camera access is off"]
+        XCTAssertTrue(emptyTitle.waitForExistence(timeout: 8), "Camera-denied empty state did not appear after Not now")
+        assertOnScreen(emptyTitle, "Camera-denied: title")
+        let openSettings = app.buttons["Open Settings"]
+        assertControl(openSettings, "Camera-denied: Open Settings button")
+        let message = app.staticTexts["Allow Camera for Luma in iPhone Settings."]
+        assertOnScreen(message, "Camera-denied: way forward text")
+        takeScreenshot("10-camera-denied-empty")
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    /// Run with camera granted and photos denied (simctl privacy revoke photos).
+    func testPhotosDenied() throws {
+        app.launch()
+
+        let title = app.staticTexts["permissions-title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 12), "Photos-denied permission card did not appear on launch")
+        XCTAssertEqual(app.state, .runningForeground)
+
+        let cameraStatus = app.staticTexts["permission-camera-status"]
+        let photosStatus = app.staticTexts["permission-photos-status"]
+        let photosAction = app.buttons["permission-photos-action"]
+        let dismiss = app.buttons["permissions-dismiss"]
+        assertOnScreen(photosStatus, "Card: Photos status")
+        XCTAssertEqual(photosStatus.label, "Denied", "Photos status is not Denied")
+        XCTAssertEqual(cameraStatus.label, "Allowed", "Camera status should be Allowed")
+        assertControl(photosAction, "Card: Photos Settings button")
+        XCTAssertEqual(photosAction.label, "Settings", "Photos row does not offer Open Settings")
+        assertControl(dismiss, "Card: Start shooting button")
+        XCTAssertEqual(dismiss.label, "Start shooting", "Primary button should let a camera-allowed user continue")
+        takeScreenshot("11-photos-denied-card")
+
+        dismiss.tap()
+        let settingsButton = app.buttons["Settings"]
+        XCTAssertTrue(settingsButton.waitForExistence(timeout: 8), "Camera screen did not appear after Start shooting")
+        settingsButton.tap()
+        let settingsDone = app.navigationBars["Settings"].buttons["Done"]
+        XCTAssertTrue(settingsDone.waitForExistence(timeout: 8), "Settings screen did not appear")
+
+        let permissionNote = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'A denied permission cannot ask again'")).firstMatch
+        reveal(permissionNote)
+        assertOnScreen(permissionNote, "Settings: Permissions panel")
+        let denied = app.staticTexts["Denied"]
+        assertOnScreen(denied, "Settings: Photos denied status")
+        let openSettingsButtons = app.buttons.matching(identifier: "Open Settings")
+        XCTAssertGreaterThan(openSettingsButtons.count, 0, "Settings: no Open Settings button in Permissions panel")
+        takeScreenshot("12-photos-denied-settings")
+        settingsDone.tap()
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    // MARK: - Helpers
+
+    private func takeScreenshot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func windowFrame() -> CGRect {
+        return app.windows.firstMatch.frame
+    }
+
+    private func isInsideWindow(_ frame: CGRect) -> Bool {
+        guard frame.width > 0, frame.height > 0 else { return false }
+        return windowFrame().insetBy(dx: -2, dy: -2).contains(frame)
+    }
+
+    private func assertOnScreen(_ element: XCUIElement, _ name: String,
+                                file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(element.waitForExistence(timeout: 8), "\(name) did not appear", file: file, line: line)
+        XCTAssertTrue(isInsideWindow(element.frame),
+                      "\(name) is clipped or off screen: frame \(element.frame), window \(windowFrame())",
+                      file: file, line: line)
+    }
+
+    private func assertControl(_ element: XCUIElement, _ name: String,
+                               file: StaticString = #filePath, line: UInt = #line) {
+        assertOnScreen(element, name, file: file, line: line)
+        XCTAssertTrue(element.isHittable, "\(name) is not hittable (covered or off screen)", file: file, line: line)
+    }
+
+    /// Swipe up inside the active sheet until the element is inside the window.
+    private func reveal(_ element: XCUIElement, maxSwipes: Int = 12) {
+        for _ in 0..<maxSwipes {
+            if element.exists && isInsideWindow(element.frame) { return }
+            app.swipeUp()
+        }
+    }
+}
