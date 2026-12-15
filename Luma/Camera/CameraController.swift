@@ -640,18 +640,10 @@ final class CameraController: ObservableObject {
         // dropped before the merge, but the reference frame always stays.
         let capturedCount = frames.count
         if frames.count > 1 {
-            var kept: [CapturedFrame] = []
-            var newReference = 0
-            for (index, frame) in frames.enumerated() {
-                let isReference = index == referenceIndex
-                if isReference || frame.motionScore < 12 {
-                    if isReference { newReference = kept.count }
-                    kept.append(frame)
-                }
-            }
-            if kept.isEmpty == false, kept.count != frames.count {
-                frames = kept
-                referenceIndex = min(newReference, frames.count - 1)
+            let selection = MotionPicker.select(frames, referenceIndex: referenceIndex) { $0.motionScore }
+            if selection.droppedIndices.isEmpty == false, selection.frames.isEmpty == false {
+                frames = selection.frames
+                referenceIndex = min(selection.referenceIndex, frames.count - 1)
             }
         }
 
