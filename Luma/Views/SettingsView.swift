@@ -116,7 +116,9 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                 Divider().background(Theme.hairline)
-                Toggle("HDR exposure fusion", isOn: $settings.hdrStack)
+                Toggle("HDR exposure fusion", isOn: Binding(
+                    get: { camera.capabilities.supportsHDRBracket && settings.hdrStack },
+                    set: { settings.hdrStack = $0 }))
                     .font(.subheadline)
                     .tint(Theme.accent)
                     .disabled(camera.capabilities.supportsHDRBracket == false)
@@ -126,7 +128,9 @@ struct SettingsView: View {
                     .font(.caption2)
                     .foregroundStyle(Theme.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
-                Toggle("Night stack", isOn: $settings.nightStack)
+                Toggle("Night stack", isOn: Binding(
+                    get: { camera.capabilities.supportsNightStack && settings.nightStack },
+                    set: { settings.nightStack = $0 }))
                     .font(.subheadline)
                     .tint(Theme.accent)
                     .disabled(camera.capabilities.supportsNightStack == false)
@@ -311,8 +315,12 @@ struct SettingsView: View {
     private var permissionPanel: some View {
         Panel("Permissions") {
             VStack(spacing: Theme.Space.small) {
-                permissionRow(title: "Camera", status: permissions.cameraLabel, granted: permissions.cameraAllowed)
-                permissionRow(title: "Photos", status: permissions.photosLabel, granted: permissions.photosAllowed)
+                permissionRow(title: "Camera", status: permissions.cameraLabel, granted: permissions.cameraAllowed) {
+                    Task { _ = await permissions.askCamera() }
+                }
+                permissionRow(title: "Photos", status: permissions.photosLabel, granted: permissions.photosAllowed) {
+                    Task { _ = await permissions.askPhotos() }
+                }
                 Text("A denied permission cannot ask again. Use Open Settings to change it.")
                     .font(.caption2)
                     .foregroundStyle(Theme.textTertiary)
@@ -321,7 +329,7 @@ struct SettingsView: View {
         }
     }
 
-    private func permissionRow(title: String, status: String, granted: Bool) -> some View {
+    private func permissionRow(title: String, status: String, granted: Bool, ask: @escaping () -> Void) -> some View {
         HStack {
             Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.circle")
                 .foregroundStyle(granted ? Theme.success : Theme.warning)
@@ -332,13 +340,15 @@ struct SettingsView: View {
             Text(status)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Theme.textSecondary)
-            Button("Open Settings") {
-                Haptics.tap()
-                permissions.openSettings()
+            if granted == false {
+                Button(status == "Not asked yet" ? "Allow" : "Open Settings") {
+                    Haptics.tap()
+                    if status == "Not asked yet" { ask() } else { permissions.openSettings() }
+                }
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.bordered)
+                .tint(Theme.accent)
             }
-            .font(.caption.weight(.semibold))
-            .buttonStyle(.bordered)
-            .tint(Theme.accent)
         }
     }
 
@@ -358,8 +368,7 @@ struct SettingsView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.accent)
+                .buttonStyle(.lumaPrimary)
             }
         }
     }

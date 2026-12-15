@@ -72,8 +72,7 @@ struct GalleryView: View {
                     .padding(.vertical, 12)
                     .frame(minHeight: 44)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Theme.accent)
+            .buttonStyle(.lumaPrimary)
             .accessibilityIdentifier("gallery-empty-action")
             .padding(.top, Theme.Space.tight)
         }
@@ -280,8 +279,7 @@ struct ShotDetailView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.accent)
+                .buttonStyle(.lumaPrimary)
                 .disabled(isWorking || shot.hasRawSource == false)
                 if shot.hasRawSource == false {
                     Text("The RAW frames for this photo were removed. Only the last 6 photos keep them.")
@@ -371,7 +369,7 @@ struct ShotDetailView: View {
                                        denoise: newDenoise,
                                        format: .heif,
                                        keepRaw: false)
-            message = "Saved a new version for the \(newLook.title) look."
+            message = "Saved a new version with the \(newLook.title) look."
             Haptics.success()
         } catch {
             message = error.localizedDescription
