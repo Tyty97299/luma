@@ -1,14 +1,18 @@
 import SwiftUI
 
-/// Settings, the true device capability list, and the way into Compare.
+/// Settings, the true device capability list, calibration, and the way into Compare.
 struct SettingsView: View {
     @ObservedObject var settings: LumaSettings
     @ObservedObject var permissions: PermissionStore
     @ObservedObject var camera: CameraController
     @ObservedObject var library: ShotLibrary
+    @ObservedObject var calibration: CalibrationStore
+    @ObservedObject var tuning: LensTuningStore
 
     @Environment(\.dismiss) private var dismiss
     @State private var showCompare = false
+    @State private var showCalibration = false
+    @State private var showIntervalometer = false
 
     var body: some View {
         NavigationStack {
@@ -18,6 +22,8 @@ struct SettingsView: View {
                     enginePanel
                     outputPanel
                     capturePanel
+                    calibrationPanel
+                    timelapsePanel
                     capabilityPanel
                     permissionPanel
                     comparePanel
@@ -36,6 +42,16 @@ struct SettingsView: View {
             .sheet(isPresented: $showCompare) {
                 CompareView(library: library)
             }
+            .sheet(isPresented: $showCalibration) {
+                CalibrationView(calibration: calibration, camera: camera)
+            }
+            .sheet(isPresented: $showIntervalometer) {
+                IntervalometerView(camera: camera,
+                                   library: library,
+                                   settings: settings,
+                                   calibration: calibration,
+                                   tuning: tuning)
+            }
         }
     }
 
@@ -49,7 +65,7 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("A look is applied after the engine's tone, noise and detail work, so it never changes how much detail is kept.")
+                Text("A look is applied after the engine's tone, noise and detail work, so it never changes how much detail is kept. It can be re-applied later from the saved RAW.")
                     .font(.caption2)
                     .foregroundStyle(Theme.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -76,10 +92,23 @@ struct SettingsView: View {
                 Toggle("Scale by ISO automatically", isOn: $settings.autoDenoise)
                     .font(.subheadline)
                     .tint(Theme.accent)
-                Text("The engine widens the range threshold as ISO climbs, and lifts denoise in shadows. Detail is kept by an edge mask, so fine texture is not smeared.")
+
+                HStack {
+                    Text("Detail")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.textSecondary)
+                    Spacer()
+                    Text(String(format: "%.0f%%", settings.detail * 100))
+                        .font(Theme.TypeScale.figure(.subheadline))
+                        .foregroundStyle(Theme.textPrimary)
+                }
+                Slider(value: $settings.detail, in: 0...1)
+                    .tint(Theme.accent)
+                Text("Detail and noise pull against each other. The engine adds detail only where the edge mask says there is structure, and the halo guard stops overshoot.")
                     .font(.caption2)
                     .foregroundStyle(Theme.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
+
                 Divider().background(Theme.hairline)
                 Toggle("HDR exposure fusion", isOn: $settings.hdrStack)
                     .font(.subheadline)
@@ -98,6 +127,13 @@ struct SettingsView: View {
                 Text(camera.capabilities.supportsNightStack
                      ? "Five identical frames averaged to cut noise. Needs a steady hand."
                      : "This iPhone cannot hold a long exposure, so no night stack is offered.")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Toggle("Best shot (3 frames)", isOn: $settings.bestShot)
+                    .font(.subheadline)
+                    .tint(Theme.accent)
+                Text("Takes three stills and keeps the sharpest, scored by Laplacian variance. Slower, but steadier for a still subject.")
                     .font(.caption2)
                     .foregroundStyle(Theme.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -151,6 +187,57 @@ struct SettingsView: View {
                     .pickerStyle(.segmented)
                     .frame(width: 170)
                 }
+                Text("The viewfinder keeps the last six preview frames in memory. They are used to reject a blurred still and to score a burst, never stretched into a photo.")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var calibrationPanel: some View {
+        Panel("Calibration") {
+            VStack(alignment: .leading, spacing: Theme.Space.small) {
+                Text(calibration.summary)
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                Text("Dark frames remove the bias and fixed pattern noise of this sensor. A flat frame removes the real vignetting and colour shading of this lens. Both are shot here, on this phone.")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    Haptics.tap()
+                    showCalibration = true
+                } label: {
+                    Label("Open calibration", systemImage: "circle.lefthalf.filled")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                }
+                .buttonStyle(.bordered)
+                .tint(Theme.accent)
+            }
+        }
+    }
+
+    private var timelapsePanel: some View {
+        Panel("Timelapse") {
+            VStack(alignment: .leading, spacing: Theme.Space.small) {
+                Text("Shoot a frame every few seconds with the same engine. Each frame is developed and saved like a normal photo.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    Haptics.tap()
+                    showIntervalometer = true
+                } label: {
+                    Label("Open timelapse", systemImage: "timelapse")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                }
+                .buttonStyle(.bordered)
+                .tint(Theme.accent)
             }
         }
     }
@@ -178,6 +265,17 @@ struct SettingsView: View {
                     .foregroundStyle(Theme.textTertiary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 4)
+                Divider().background(Theme.hairline)
+                InfoRow(title: "Demosaic", value: camera.capabilities.hasRaw ? "Luma, on uncompressed DNG" : "System decoder",
+                        detail: "fallback stated per photo")
+                InfoRow(title: "Calibration", value: calibration.summary)
+                InfoRow(title: "Thermal state", value: camera.budget.level.title,
+                        detail: camera.budget.reason)
+                InfoRow(title: "Shutter lag", value: camera.shutterLagMilliseconds.map { "\($0) ms" } ?? "—",
+                        detail: "press to first frame")
+                InfoRow(title: "Preview buffer", value: "\(camera.ringBuffer.count) frames",
+                        detail: "\(camera.ringBuffer.storedBytes / 1024) KB")
+                InfoRow(title: "Lens tuning", value: "\(tuning.tunings.count) lens profile\(tuning.tunings.count == 1 ? "" : "s")")
             }
         }
     }
@@ -219,7 +317,7 @@ struct SettingsView: View {
     private var comparePanel: some View {
         Panel("Compare with the iPhone Camera") {
             VStack(alignment: .leading, spacing: Theme.Space.small) {
-                Text("Shoot the same scene in Luma and in the Camera app, then load both here. You get a split slider and real measurements on the same pixels.")
+                Text("Shoot the same scene in Luma and in the Camera app, then load both here. You get a split slider and real measurements on the same pixels. Save a result to build a tuning log.")
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -243,7 +341,9 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: Theme.Space.tight) {
                 limit("ProRAW is Apple's own format and is not available to third-party apps. Luma captures Bayer DNG where the iPhone offers it.")
                 limit("48 MP stills are Apple's processed path. Luma's RAW path is the sensor's Bayer frame, which is usually 12 MP on a 48 MP iPhone.")
-                limit("A phone cannot collect more light than the sensor gives. Luma wins on fine detail, contrast handling and control. Apple is still ahead in the darkest scenes, where its night mode combines longer, smarter captures.")
+                limit("The own demosaic runs on uncompressed DNG. If this iPhone writes a compressed DNG, Luma uses the system decoder with every Apple adjustment at zero, and the photo's details say so.")
+                limit("A preview frame is 1080p. It is never stretched into a still: that would be invented detail.")
+                limit("A phone cannot collect more light than the sensor gives. Luma wins on fine detail, high-contrast scenes and control. Apple is still ahead in the darkest scenes, where its own night mode combines longer, smarter captures.")
                 limit("No upscaling, no invented detail, no face changes. Every number in this app is read from the device or the file.")
             }
         }

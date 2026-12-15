@@ -15,6 +15,8 @@ struct CompareView: View {
     @State private var lumaMetrics: ImageMetrics?
     @State private var appleMetrics: ImageMetrics?
     @State private var isLoading = false
+    @State private var records: [CompareRecord] = []
+    @State private var logMessage: String?
 
     var body: some View {
         NavigationStack {
@@ -29,6 +31,7 @@ struct CompareView: View {
                     } else {
                         emptyState
                     }
+                    logPanel
                 }
                 .padding(Theme.Space.screen)
             }
@@ -44,6 +47,7 @@ struct CompareView: View {
                 guard let item else { return }
                 Task { await loadApplePhoto(item) }
             }
+            .task { loadLog() }
         }
     }
 
@@ -207,6 +211,17 @@ struct CompareView: View {
                         .font(.caption2)
                         .foregroundStyle(Theme.textTertiary)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    Button {
+                        Haptics.tap()
+                        saveResult()
+                    } label: {
+                        Label("Save this result", systemImage: "square.and.arrow.down")
+                            .font(.caption.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(Theme.accent)
                 }
             } else {
                 HStack(spacing: Theme.Space.tight) {
@@ -276,4 +291,92 @@ struct CompareView: View {
         lumaMetrics = MetricsCalculator.metrics(for: lumaImage, longEdge: shortEdge)
         appleMetrics = MetricsCalculator.metrics(for: appleImage, longEdge: shortEdge)
     }
+
+    // MARK: - Tuning log
+
+    private var logURL: URL {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let folder = support.appendingPathComponent("Luma", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent("compare-log.json")
+    }
+
+    private func loadLog() {
+        guard let data = try? Data(contentsOf: logURL),
+              let decoded = try? JSONDecoder().decode([CompareRecord].self, from: data) else { return }
+        records = decoded
+    }
+
+    private func saveResult() {
+        guard let lumaMetrics, let appleMetrics else { return }
+        let record = CompareRecord(id: UUID(),
+                                   date: Date(),
+                                   lumaSharpness: lumaMetrics.sharpness,
+                                   appleSharpness: appleMetrics.sharpness,
+                                   lumaNoise: lumaMetrics.noise,
+                                   appleNoise: appleMetrics.noise,
+                                   lumaRange: lumaMetrics.dynamicRange,
+                                   appleRange: appleMetrics.dynamicRange,
+                                   lumaPixels: lumaShot?.pixelText ?? "—",
+                                   applePixels: appleImage.map { "\(Int($0.size.width)) x \(Int($0.size.height))" } ?? "—")
+        records.insert(record, at: 0)
+        if records.count > 40 {
+            records.removeLast(records.count - 40)
+        }
+        guard let data = try? JSONEncoder().encode(records) else { return }
+        try? data.write(to: logURL, options: .atomic)
+        logMessage = "Saved. \(records.count) result\(records.count == 1 ? "" : "s") in the log."
+        Haptics.success()
+    }
+
+    private var logPanel: some View {
+        Panel("Tuning log") {
+            VStack(alignment: .leading, spacing: Theme.Space.small) {
+                if records.isEmpty {
+                    Text("No saved results yet. Save a comparison to build a record you can tune the engine from.")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ForEach(records.prefix(5)) { record in
+                        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.tight) {
+                            Text(record.date, format: .dateTime.day().month().hour().minute())
+                                .font(.caption2)
+                                .foregroundStyle(Theme.textTertiary)
+                            Spacer()
+                            Text(String(format: "sharp %.1f / %.1f · noise %.2f / %.2f · range %.1f / %.1f",
+                                        record.lumaSharpness, record.appleSharpness,
+                                        record.lumaNoise, record.appleNoise,
+                                        record.lumaRange, record.appleRange))
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(Theme.textSecondary)
+                                .multilineTextAlignment(.trailing)
+                        }
+                    }
+                    Text("Luma / iPhone Camera. The log stays on this iPhone.")
+                        .font(.caption2)
+                        .foregroundStyle(Theme.textTertiary)
+                }
+                if let logMessage {
+                    Text(logMessage)
+                        .font(.caption2)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            }
+        }
+    }
+}
+
+private struct CompareRecord: Codable, Identifiable {
+    var id: UUID
+    var date: Date
+    var lumaSharpness: Double
+    var appleSharpness: Double
+    var lumaNoise: Double
+    var appleNoise: Double
+    var lumaRange: Double
+    var appleRange: Double
+    var lumaPixels: String
+    var applePixels: String
 }
