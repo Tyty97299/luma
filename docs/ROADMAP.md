@@ -348,12 +348,76 @@ is read at the patch centre.
   gains, real RAW demosaic, real bracketed captures with real shutter/ISO and
   14-bit linear frames, 4+ frame fusion, 7-frame lighten with motion, the
   Bright Night ladder's custom exposure and EXIF round-trip on hardware, frame
-  alignment and its error, real lens calibration and per-channel colour
-  vignette, faces in a photograph, real photo for horizon and look, the app's
-  own `makeComputePipelineState`, HEIF encode and EXIF, kernel speed, thermal
-  drift, memory pressure, Swift 6 mode.
+  alignment and its error (synthetic bench only in pass 8), real lens
+  calibration and per-channel colour vignette, faces in a photograph, real
+  photo for horizon and look, the app's own `makeComputePipelineState`, real
+  HEIF encode of the engine's 10-bit output and EXIF on hardware, kernel speed,
+  thermal drift, memory pressure, Swift 6 mode.
 - Kernel limits measured and kept: 3.1% colour fringing at a neutral hard
   edge; `luma_fuse` takes exactly three exposures; the look cube is 32^3.
+
+## What the picture check measured in pass 8 (run 49488174750, Apple Paravirtual device)
+
+### 1. Frame alignment bench (synthetic frames with known motion)
+
+Three frames per case (reference plus frames moved by +motion and −motion),
+independent noise sigma 0.02, exposures 1.00 / 0.78 / 1.22. Plane 512x384 over
+4032x3024 (7.875 px/plane px) or 8000x6000 (15.625 px/plane px); sharpness is
+Laplacian variance of the central 464x336 crop; detail is Laplacian correlation
+with the noise-free scene.
+
+| case | residual shift (px) | residual rotation (deg) | sharp aligned | sharp perfect | sharp no-align | aligned / perfect | detail aligned | detail no-align |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| shift 1 px | 0.048 | 0.0003 | 0.00250 | 0.00251 | 0.00257 | 99.8% | 0.7935 | 0.7819 |
+| shift 4 px | 0.026 | 0.0003 | 0.00217 | 0.00217 | 0.00247 | 100.0% | 0.8501 | 0.7749 |
+| shift 12 px | 0.021 | 0.0007 | 0.00217 | 0.00217 | 0.00186 | 100.0% | 0.8493 | 0.6824 |
+| rotation 0.2 deg | 0.017 | 0.0003 | 0.00216 | 0.00216 | 0.00243 | 100.0% | 0.8495 | 0.7668 |
+| rotation 1 deg | 0.007 | 0.0001 | 0.00221 | 0.00221 | 0.00160 | 100.0% | 0.8408 | 0.4105 |
+| shift 6 px + 0.6 deg | 0.011 | 0.0001 | 0.00221 | 0.00221 | 0.00183 | 100.0% | 0.8413 | 0.5595 |
+| 48 MP: 12 px + 0.8 deg | 0.047 | 0.0004 | 0.00220 | 0.00220 | 0.00170 | 100.0% | 0.8419 | 0.4752 |
+
+Verdict: pass. Guards: residual shift ≤ 0.25 px (≤ 0.5 px at 48 MP), residual
+rotation ≤ 0.02°, aligned sharpness ≥ 98% of perfect, aligned detail fidelity
+above no alignment. Raw Laplacian variance can be higher without alignment on
+tiny motion because ghosting adds false edges; detail fidelity separates them.
+The 48 MP case is measured on the same 512x384 alignment plane, not on a full
+48 MP texture.
+
+### 2. Gyro picker and aligner (invented rates)
+
+Rates `[2.0, 14.0, 13.5, 0.5]` deg/s, reference index 1 at 14.0 deg/s: dropped
+index 2 only; kept ids `[0, 1, 3]`; reference never dropped. Kept-frame
+rotation errors 0.0003 / 0.0006 / 0.0005°, residual shifts 0.009 / 0.009 /
+0.008 px. CoreImage alignment path: estimated (4.996, 3.004) px, 0.500°,
+interior correlation 0.9999, RMS 1.744/255.
+
+### 3. Save round-trip through ImageIO HEIF
+
+Proved: 96x64 Display P3 HEIF decodes as 96x64, ColorModel RGB, ProfileName
+Display P3, colour space `kCGColorSpaceDisplayP3`; orientation 1 after
+straightening; orientation 6 portrait (raw 120x90) reads EXIF 6 and displays
+90x120; EXIF ISO 800, 1/60 s, 6.86 mm, lens model, dateTimeOriginal and
+userComment `Luma engine - Photo`; TIFF Software `Luma 1.0.1` all survive.
+Lost and fixed: the original middle dot in `Luma engine · Photo` was read back
+as `?`; the writer now uses an ASCII hyphen. DNG: ImageIO writable types omit
+`com.adobe.raw-image`, so the workspace cannot write one and no DNG round-trip
+was measured. Per-shot `sourceNote`/`mergeNote` live in ShotLibrary JSON, not
+HEIF. The engine still writes orientation 1 only.
+
+### What pass 8 leaves unmeasured
+
+- Real phone bracket alignment with rolling shutter, motion blur, parallax and
+  lens distortion; a real 48 MP texture; shifts beyond 12 full px; rotations
+  above 1° (the scan covers ±2°); live CoreMotion rates; alignment on the phone
+  GPU and full engine merge.
+- Engine 10-bit HEIF output through PhotoEncoder (round-trip used synthetic
+  8-bit CGImages); DNG round-trip (ImageIO has no DNG writer); Photos-library
+  import; orientation 6 from the engine itself.
+- Complete concurrency checking on the app target (deferred; `LumaMath` builds
+  clean under `-strict-concurrency=complete`, but capture/render/SwiftUI
+  isolation needs a dedicated pass; the app target has not been warning-scoped
+  yet). The alignment-rejection note bug found by the pass 8 audit is fixed in
+  the engine (a single-frame fallback no longer claims a merge).
 
 ## Next
 
@@ -366,8 +430,20 @@ is read at the patch centre.
 - [ ] Auto keystone from pitch and focal length, after the horizon is seen on a
       real photo.
 - [ ] Build and publish 1.0.1 when the owner says so.
-- [ ] Pass 8 candidates, only after numbers ask for them: a real DNG and a real
-      bracket through the bench (where the phone or a checked-in fixture
+- [x] Pass 8 (run 49488174750): alignment bench on synthetic motion (shift
+      1/4/12 px, rotation 0.2/1°, combined, 48 MP), rewritten `FrameAligner`
+      (512-px luma plane, coarse translation, angle scan, multi-scale
+      Gauss-Newton, Catmull-Rom), `MotionPicker` gyro rate test including the
+      reference above 12 deg/s, ImageIO HEIF save round-trip with orientation 1
+      and 6 and metadata assertions, CI crash masking fixed.
+- [ ] **Pass 9: enable complete Swift concurrency checking on the app target
+      and fix its warnings at the root.** This was deferred from pass 8 because
+      `LumaMath` is clean under `-strict-concurrency=complete` while the app
+      target spans AVFoundation callbacks, CoreMotion, CoreImage/Metal,
+      `Task.detached` pipelines and SwiftUI; flip `SWIFT_STRICT_CONCURRENCY`
+      only when the isolation/Sendable changes are ready.
+- [ ] Then the remaining bench gaps only when numbers ask: a real DNG and a
+      real bracket through the bench (where the phone or a checked-in fixture
       allows); colour-gradient interpolation for the 3.1% edge fringing if a
       real photo shows it; a >3-frame fuse path only if capture ever produces
       more than three exposures.
