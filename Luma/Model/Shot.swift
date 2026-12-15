@@ -31,6 +31,8 @@ struct Shot: Identifiable, Codable, Hashable, Sendable {
     var mode: String? = nil
     /// The calibration that was applied, when one was.
     var calibration: String? = nil
+    /// Stage timings and memory, when the measurement harness was on.
+    var metrics: EngineMetrics? = nil
 
     var pixelText: String { "\(pixelWidth) x \(pixelHeight)" }
     var megapixelText: String { String(format: "%.1f MP", Double(pixelWidth * pixelHeight) / 1_000_000) }
@@ -61,6 +63,8 @@ struct CaptureBundle {
     var usedHDRStack: Bool
     var note: String?
     var mode: CaptureMode = .photo
+    /// Frames the capture layer left out because the phone moved.
+    var droppedFrames: Int = 0
 }
 
 /// What the engine returned.
@@ -73,4 +77,5 @@ struct DevelopedPhoto {
     var mergeNote: String?
     var sourceNote: String
     var thumbnail: CGImage?
+    var metrics: EngineMetrics? = nil
 }
