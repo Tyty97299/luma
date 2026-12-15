@@ -7,6 +7,7 @@ import UIKit
 final class CameraPreviewReference {
     weak var view: CameraPreviewView.PreviewUIView?
 
+    @MainActor
     func devicePoint(fromWindowPoint point: CGPoint) -> CGPoint? {
         guard let view, let window = view.window else { return nil }
         let inView = view.convert(point, from: window)
