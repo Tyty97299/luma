@@ -67,6 +67,8 @@ struct CaptureBundle {
     var droppedFrames: Int = 0
     /// The phone roll at the press, in degrees. Zero when motion is unknown.
     var rollDegrees: Double = 0
+    /// The interface orientation at the press, shared by preview and engine.
+    var orientation: CaptureOrientation = .portrait
 }
 
 /// What the engine returned.

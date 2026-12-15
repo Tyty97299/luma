@@ -28,6 +28,7 @@ struct CameraPreviewView: UIViewRepresentable {
         uiView.onFocus = onFocus
         uiView.onZoom = onZoom
         uiView.zoomBase = zoomBase
+        uiView.updateRotation()
     }
 
     final class PreviewUIView: UIView {
@@ -51,6 +52,27 @@ struct CameraPreviewView: UIViewRepresentable {
 
         required init?(coder: NSCoder) {
             super.init(coder: coder)
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            updateRotation()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            updateRotation()
+        }
+
+        /// The preview uses the same interface orientation and angle as the
+        /// capture layer, so the viewfinder and the saved photo agree.
+        func updateRotation() {
+            guard let connection = previewLayer.connection else { return }
+            let interface = window?.windowScene?.interfaceOrientation ?? .portrait
+            let angle = CGFloat(CaptureOrientation(interfaceOrientation: interface).videoRotationAngle)
+            if connection.isVideoRotationAngleSupported(angle) {
+                connection.videoRotationAngle = angle
+            }
         }
 
         @objc private func handleTap(_ gesture: UITapGestureRecognizer) {

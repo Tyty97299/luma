@@ -25,6 +25,9 @@ enum RawDeveloper {
     static func develop(url: URL, options: Options) -> Output? {
         let isRaw = url.pathExtension.lowercased() == "dng"
         if isRaw, let filter = CIRAWFilter(imageURL: url) {
+            // Keep the decoded pixels sensor-native: the engine applies the
+            // recorded capture orientation once, together with straightening.
+            filter.orientation = .up
             filter.isDraftModeEnabled = false
             filter.scaleFactor = max(0.1, min(options.scale, 1))
             filter.exposure = 0
@@ -49,7 +52,7 @@ enum RawDeveloper {
                           isRaw: true)
         }
 
-        guard let image = CIImage(contentsOf: url, options: [.applyOrientationProperty: true]) else { return nil }
+        guard let image = CIImage(contentsOf: url, options: [.applyOrientationProperty: false]) else { return nil }
         let megapixels = image.extent.width * image.extent.height / 1_000_000
         return Output(image: image,
                       source: String(format: "device HEIF, %.1f MP", megapixels),
