@@ -661,7 +661,7 @@ final class LumaEngine {
         filter?.setValue(image, forKey: kCIInputImageKey)
         filter?.setValue(CIVector(x: gains.red, y: 0, z: 0, w: 0), forKey: "inputRVector")
         filter?.setValue(CIVector(x: 0, y: gains.green, z: 0, w: 0), forKey: "inputGVector")
-        filter?.setValue(CIVector(x: 0, y: 0, z: gains.blue, z: 0), forKey: "inputBVector")
+        filter?.setValue(CIVector(x: 0, y: 0, z: gains.blue, w: 0), forKey: "inputBVector")
         return filter?.outputImage ?? image
     }
 
