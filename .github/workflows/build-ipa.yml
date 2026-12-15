@@ -39,6 +39,9 @@ jobs:
           xcodebuild -version
           xcodebuild -showsdks
 
+      - name: Check the engine maths
+        run: swift test --parallel
+
       - name: Draw the app icons
         run: python3 Tools/make_icon.py
 
