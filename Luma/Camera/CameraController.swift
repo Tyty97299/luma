@@ -4,6 +4,18 @@ import CoreGraphics
 import Foundation
 import UIKit
 
+extension CaptureOrientation {
+    /// The interface orientation is the one the preview and the photo share.
+    init(interfaceOrientation: UIInterfaceOrientation) {
+        switch interfaceOrientation {
+        case .landscapeLeft: self = .landscapeLeft
+        case .landscapeRight: self = .landscapeRight
+        case .portraitUpsideDown: self = .portraitUpsideDown
+        default: self = .portrait
+        }
+    }
+}
+
 struct LensOption: Identifiable, Hashable {
     let id: String
     let device: AVCaptureDevice
@@ -214,6 +226,7 @@ final class CameraController: ObservableObject {
         guard let chosen = all.first(where: { $0.device.deviceType == .builtInWideAngleCamera }) ?? all.first else {
             throw CaptureError.noCamera
         }
+        let initialAngle = CGFloat(currentOrientation().videoRotationAngle)
         guard let input = try? AVCaptureDeviceInput(device: chosen.device) else {
             throw CaptureError.configuration("The camera could not be opened.")
         }
@@ -232,14 +245,19 @@ final class CameraController: ObservableObject {
                     if let largest = Self.largestDimensions(for: chosen.device) {
                         photoOutput.maxPhotoDimensions = largest
                     }
+                    if let connection = photoOutput.connection(with: .video),
+                       connection.isVideoRotationAngleSupported(initialAngle) {
+                        connection.videoRotationAngle = initialAngle
+                    }
                 }
                 videoOutput.videoSettings = [
                     kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
                 ]
                 if session.canAddOutput(videoOutput) {
                     session.addOutput(videoOutput)
-                    if let connection = videoOutput.connection(with: .video), connection.isVideoRotationAngleSupported(90) {
-                        connection.videoRotationAngle = 90
+                    if let connection = videoOutput.connection(with: .video),
+                       connection.isVideoRotationAngleSupported(initialAngle) {
+                        connection.videoRotationAngle = initialAngle
                     }
                 }
                 session.commitConfiguration()
@@ -294,6 +312,7 @@ final class CameraController: ObservableObject {
         guard let input = try? AVCaptureDeviceInput(device: lens.device) else { return }
         let previous = currentInput
         let target = lens.device
+        let angle = CGFloat(currentOrientation().videoRotationAngle)
 
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             sessionQueue.async { [session, photoOutput] in
@@ -308,8 +327,9 @@ final class CameraController: ObservableObject {
                 if let largest = Self.largestDimensions(for: target) {
                     photoOutput.maxPhotoDimensions = largest
                 }
-                if let connection = photoOutput.connection(with: .video) {
-                    connection.videoRotationAngle = 90
+                if let connection = photoOutput.connection(with: .video),
+                   connection.isVideoRotationAngleSupported(angle) {
+                    connection.videoRotationAngle = angle
                 }
                 session.commitConfiguration()
                 continuation.resume()
@@ -571,6 +591,11 @@ final class CameraController: ObservableObject {
             isCapturing = false
         }
 
+        // Record the orientation now and put the same rotation on the photo
+        // and video connections, so preview and saved pixels agree.
+        let orientation = currentOrientation()
+        await applyRotation(orientation)
+
         let format = device.activeFormat
         let base = min(max(device.exposureDuration.seconds, 1.0 / 500.0), 1.0 / 40.0)
         let count = currentBudget.frameCount(for: mode)
@@ -682,7 +707,34 @@ final class CameraController: ObservableObject {
                              note: note,
                              mode: mode,
                              droppedFrames: max(0, capturedCount - frames.count),
-                             rollDegrees: roll)
+                             rollDegrees: roll,
+                             orientation: orientation)
+    }
+
+    /// The interface orientation the user is looking at. This is the same
+    /// source the preview layer uses, so the two cannot disagree.
+    private func currentOrientation() -> CaptureOrientation {
+        let scene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }
+            ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        return CaptureOrientation(interfaceOrientation: scene?.interfaceOrientation ?? .portrait)
+    }
+
+    /// Puts the capture orientation on both output connections off the main
+    /// thread before a shutter press.
+    private func applyRotation(_ orientation: CaptureOrientation) async {
+        let angle = CGFloat(orientation.videoRotationAngle)
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            sessionQueue.async { [photoOutput, videoOutput] in
+                for connection in [photoOutput.connection(with: .video), videoOutput.connection(with: .video)] {
+                    if let connection, connection.isVideoRotationAngleSupported(angle) {
+                        connection.videoRotationAngle = angle
+                    }
+                }
+                continuation.resume()
+            }
+        }
     }
 
     /// Kept for the older call sites: a plan maps to a mode.
