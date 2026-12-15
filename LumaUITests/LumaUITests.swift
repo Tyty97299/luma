@@ -76,9 +76,10 @@ final class LumaUITests: XCTestCase {
         assertControl(calibrationDone, "Calibration: Done")
         takeScreenshot("04-calibration")
 
-        let nothingYet = app.staticTexts["Nothing yet."]
-        reveal(nothingYet)
-        assertOnScreen(nothingYet, "Calibration: empty state")
+        let noCalibration = app.staticTexts["calibration-empty-title"]
+        reveal(noCalibration)
+        assertOnScreen(noCalibration, "Calibration: empty state")
+        XCTAssertEqual(noCalibration.label, "No calibration files yet", "Calibration empty title mismatch")
         XCTAssertTrue(app.buttons["Capture dark frames"].exists, "Calibration: no way to capture dark frames")
         XCTAssertTrue(app.buttons["Capture flat field"].exists, "Calibration: no way to capture a flat field")
         takeScreenshot("05-calibration-empty")
@@ -106,7 +107,7 @@ final class LumaUITests: XCTestCase {
         let waiting = app.staticTexts["Waiting for two photos"]
         reveal(waiting)
         assertOnScreen(waiting, "Compare: empty state")
-        XCTAssertTrue(app.staticTexts["No Luma photos yet."].exists, "Compare: empty Luma picker message missing")
+        XCTAssertEqual(app.staticTexts["compare-empty-message"].exists, true, "Compare: empty Luma picker message missing")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'No saved results yet'")).firstMatch.exists,
                       "Compare: tuning log empty message missing")
         takeScreenshot("07-compare-empty")
@@ -127,10 +128,13 @@ final class LumaUITests: XCTestCase {
         assertControl(galleryDone, "Gallery: Done")
         let noPhotos = app.staticTexts["No photos yet"]
         assertOnScreen(noPhotos, "Gallery: empty state")
+        let takePhoto = app.buttons["gallery-empty-action"]
+        assertControl(takePhoto, "Gallery: Take a photo button")
+        XCTAssertEqual(takePhoto.label, "Take a photo", "Gallery empty state button label mismatch")
         takeScreenshot("08-gallery-empty")
 
-        galleryDone.tap()
-        XCTAssertTrue(settingsButton.waitForExistence(timeout: 8), "Did not return to camera from Gallery")
+        takePhoto.tap()
+        XCTAssertTrue(settingsButton.waitForExistence(timeout: 8), "Gallery empty action did not return to the camera screen")
         XCTAssertEqual(app.state, .runningForeground, "App left the foreground during the main screen pass")
     }
 
