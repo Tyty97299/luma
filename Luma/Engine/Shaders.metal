@@ -389,7 +389,8 @@ kernel void luma_tonemap(texture2d<float, access::read> src [[texture(0)]],
     float face = clamp(faceMask.sample(lumaLinear, uv).r, 0.0f, 1.0f) * clamp(faceProtect, 0.0f, 1.0f);
     encoded = mix(encoded, encoded * 1.05f + 0.010f, face);
     encoded = mix(encoded, float3(luma_of(encoded)), face * 0.12f);
-    encoded.r = min(encoded.r, luma + 0.22f);
+    float finalLuma = luma_of(encoded);
+    encoded.r = min(encoded.r, finalLuma + 0.22f);
 
     dst.write(float4(clamp(encoded, 0.0f, 1.0f), 1.0f), gid);
 }
