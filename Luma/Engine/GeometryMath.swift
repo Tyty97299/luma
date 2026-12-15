@@ -1,8 +1,8 @@
 import Foundation
 
 /// Geometry the camera and the engine share, and that the tests can check
-/// without a device: the roll of the phone from gravity, and the largest
-/// upright crop that survives a rotation.
+/// without a device: the roll of the phone from gravity, the largest upright
+/// crop that survives a rotation, and the decision the engine acts on.
 ///
 /// Foundation only, so `swift test` builds it as part of `LumaMath` and the app
 /// target compiles the same file.
@@ -62,5 +62,29 @@ enum GeometryMath {
         let newWidth = min(width, max(1, Int((w * scale).rounded())))
         let newHeight = min(height, max(1, Int((h * scale).rounded())))
         return (newWidth, newHeight)
+    }
+
+    /// What the engine should do about the horizon for one photo.
+    struct StraightenPlan: Equatable {
+        /// Rotation to apply to the image, in degrees. The opposite of the
+        /// phone roll, so a clockwise tilt is turned back.
+        var rotationDegrees: Double
+        /// The upright crop, in pixels, after the rotation.
+        var width: Int
+        var height: Int
+    }
+
+    /// The plan for one photo, or nil when the frame must be left alone:
+    /// switched off, level within the noise floor, or tilted past the range
+    /// where a crop still keeps most of the picture.
+    static func straightenPlan(rollDegrees: Double, width: Int, height: Int,
+                               enabled: Bool = true) -> StraightenPlan? {
+        guard enabled, width > 0, height > 0,
+              shouldStraighten(rollDegrees: rollDegrees) else { return nil }
+        let crop = uprightCrop(width: width, height: height, rollDegrees: rollDegrees)
+        guard crop.width >= 1, crop.height >= 1 else { return nil }
+        return StraightenPlan(rotationDegrees: -rollDegrees,
+                              width: crop.width,
+                              height: crop.height)
     }
 }

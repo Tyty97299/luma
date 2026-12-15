@@ -1,9 +1,9 @@
 import XCTest
 @testable import LumaMath
 
-/// The horizon maths: the sign of the roll, the threshold, and the crop that a
-/// rotation costs. These fail if the angle convention or the crop formula
-/// drifts, which would tilt every "straightened" photo.
+/// The horizon maths: the sign of the roll, the threshold, the crop that a
+/// rotation costs, and the plan the engine acts on. These fail if the angle
+/// convention or the crop formula drifts, which would tilt every photo.
 final class GeometryMathTests: XCTestCase {
     private let accuracy = 1e-6
 
@@ -96,5 +96,47 @@ final class GeometryMathTests: XCTestCase {
         let empty = GeometryMath.uprightCrop(width: 0, height: 0, rollDegrees: 3)
         XCTAssertEqual(empty.width, 0)
         XCTAssertEqual(empty.height, 0)
+    }
+
+    // MARK: - The plan the engine acts on
+
+    func testLevelFrameIsNotRotated() {
+        XCTAssertNil(GeometryMath.straightenPlan(rollDegrees: 0, width: 4032, height: 3024))
+        XCTAssertNil(GeometryMath.straightenPlan(rollDegrees: 0.1, width: 4032, height: 3024))
+    }
+
+    func testOneDegreeIsCounterRotatedAndCropped() throws {
+        let plan = try XCTUnwrap(GeometryMath.straightenPlan(rollDegrees: 1, width: 4032, height: 3024))
+        XCTAssertEqual(plan.rotationDegrees, -1, accuracy: 1e-9)
+        // 4032 x 3024 at 1 degree keeps 3941 x 2956, computed independently.
+        XCTAssertEqual(plan.width, 3941)
+        XCTAssertEqual(plan.height, 2956)
+        XCTAssertLessThan(plan.width, 4032)
+        XCTAssertLessThan(plan.height, 3024)
+    }
+
+    func testNineDegreesIsLeftAlone() {
+        XCTAssertNil(GeometryMath.straightenPlan(rollDegrees: 9, width: 4032, height: 3024))
+        XCTAssertNil(GeometryMath.straightenPlan(rollDegrees: -9, width: 4032, height: 3024))
+    }
+
+    func testDisabledLeavesTheFrameAlone() {
+        XCTAssertNil(GeometryMath.straightenPlan(rollDegrees: 2, width: 4032, height: 3024, enabled: false))
+    }
+
+    func testPlanNeverCropsBelowOnePixel() {
+        let plan = GeometryMath.straightenPlan(rollDegrees: 1, width: 1, height: 1)
+        XCTAssertEqual(plan?.width, 1)
+        XCTAssertEqual(plan?.height, 1)
+    }
+
+    func testPlanMatchesTheCropMaths() {
+        for degrees in [0.2, 0.5, 1.0, 3.0, 7.9, 8.0] {
+            let plan = GeometryMath.straightenPlan(rollDegrees: degrees, width: 4000, height: 3000)
+            let crop = GeometryMath.uprightCrop(width: 4000, height: 3000, rollDegrees: degrees)
+            XCTAssertEqual(plan?.width, crop.width)
+            XCTAssertEqual(plan?.height, crop.height)
+            XCTAssertEqual(plan?.rotationDegrees ?? 0, -degrees, accuracy: 1e-9)
+        }
     }
 }
