@@ -205,12 +205,14 @@ final class LumaEngine {
         let ceiling = max(384 * 1024 * 1024, Int(ProcessInfo.processInfo.physicalMemory) / 3)
         let outputLimit = max(1_000_000, ceiling / 16)
         let budgetPixels = max(1_000_000, min(request.budget.maxPixels, outputLimit))
+        var scaledNote: String?
         if Int(reference.extent.width * reference.extent.height) > budgetPixels {
             let scale = sqrt(Double(budgetPixels) / Double(reference.extent.width * reference.extent.height))
             let transform = CGAffineTransform(scaleX: CGFloat(scale), y: CGFloat(scale))
             decoded = decoded.map { (image: $0.image.transformed(by: transform), source: $0.source, own: $0.own) }
             reference = decoded[referenceIndex].image
-            sourceNote += String(format: " · scaled to %.1f MP for memory", Double(budgetPixels) / 1_000_000)
+            scaledNote = String(format: "scaled to %.1f MP for memory", Double(budgetPixels) / 1_000_000)
+            sourceNote += " · \(scaledNote ?? "")"
         }
 
         // Exposure gain of each frame in the reference frame's units, from the
@@ -266,21 +268,25 @@ final class LumaEngine {
             let referencePlane = FrameAligner.lumaPlane(from: reference, context: context)
             for (index, frame) in decoded.enumerated() {
                 var image = frame.image
-                if index != activeReferenceIndex, let referencePlane,
-                   let targetPlane = FrameAligner.lumaPlane(from: image, context: context) {
-                    let transform = FrameAligner.estimateTransform(reference: referencePlane, target: targetPlane)
-                    if transform.confidence > 0.15 {
-                        image = FrameAligner.aligned(image,
-                                                     transform: transform,
-                                                     referenceExtent: reference.extent,
-                                                     planeWidth: referencePlane.width,
-                                                     planeHeight: referencePlane.height)
-                    } else {
-                        // A frame we cannot register is not merged: merging it
-                        // would double edges and the note would be a lie.
+                if index != activeReferenceIndex {
+                    // A frame we cannot measure or register is not merged:
+                    // merging it unaligned would double edges, and calling the
+                    // result aligned would make the note a lie.
+                    guard let referencePlane,
+                          let targetPlane = FrameAligner.lumaPlane(from: image, context: context) else {
                         rejected += 1
                         continue
                     }
+                    let transform = FrameAligner.estimateTransform(reference: referencePlane, target: targetPlane)
+                    guard transform.confidence > 0.15 else {
+                        rejected += 1
+                        continue
+                    }
+                    image = FrameAligner.aligned(image,
+                                                 transform: transform,
+                                                 referenceExtent: reference.extent,
+                                                 planeWidth: referencePlane.width,
+                                                 planeHeight: referencePlane.height)
                 }
                 aligned.append(image.oriented(.up))
                 alignedGains.append(index < frameGains.count ? frameGains[index] : 1)
@@ -300,6 +306,21 @@ final class LumaEngine {
                 if rejected > 0 {
                     sourceNote += " · \(rejected) frame\(rejected == 1 ? "" : "s") could not be aligned and was left out"
                 }
+            } else {
+                // Every other frame was left out (or could not be measured):
+                // the saved photo is the reference frame alone. Rebuild the
+                // note so it does not claim a merge that never happened.
+                let dropped = rejected > 0 ? rejected : max(decoded.count - 1, 0)
+                let verb = dropped == 1 ? "was" : "were"
+                mergeNote = dropped > 0
+                    ? "Single frame: \(dropped) frame\(dropped == 1 ? "" : "s") could not be aligned and \(verb) left out."
+                    : "Single frame: no other frames were merged."
+                var rebuilt = decoded[activeReferenceIndex].source
+                if flatApplied && !rebuilt.contains("flat field") { rebuilt += " · flat field" }
+                if let scaledNote { rebuilt += " · \(scaledNote)" }
+                if let memoryTrimNote { rebuilt += " · \(memoryTrimNote)" }
+                rebuilt += " · \(mergeNote ?? "")"
+                sourceNote = rebuilt
             }
         } else if decoded.count > 1, kernels == nil {
             mergeNote = "Single frame: this iPhone cannot run the merge kernels."
@@ -558,7 +579,7 @@ final class LumaEngine {
         let note: String
         switch mode {
         case .mean: note = "Mean stack of \(images.count) frames, aligned"
-        case .star: note = "Star stack of \(images.count) frames, dark-subtracted"
+        case .star: note = "Star stack of \(images.count) frames, aligned"
         case .lighten: note = "Lighten stack of \(images.count) frames"
         case .fuse: note = "Exposure fusion of \(images.count) frames, aligned"
         case .single: note = "Single frame"
