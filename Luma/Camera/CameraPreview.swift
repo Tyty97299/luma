@@ -2,22 +2,29 @@ import AVFoundation
 import SwiftUI
 import UIKit
 
-/// The live viewfinder, with tap to focus and pinch to zoom.
+/// Lets SwiftUI gestures ask the preview layer which capture device point
+/// sits under a touch in window coordinates.
+final class CameraPreviewReference {
+    weak var view: CameraPreviewView.PreviewUIView?
+
+    func devicePoint(fromWindowPoint point: CGPoint) -> CGPoint? {
+        guard let view, let window = view.window else { return nil }
+        let inView = view.convert(point, from: window)
+        return view.previewLayer.captureDevicePointConverted(fromLayerPoint: inView)
+    }
+}
+
+/// The live viewfinder. It takes no touches itself; the SwiftUI layer above it
+/// owns tap to focus and pinch to zoom, so the glass controls stay reachable.
 struct CameraPreviewView: UIViewRepresentable {
     let session: AVCaptureSession
-    /// Gives the device point (0...1) and the point in the view's own space.
-    let onFocus: (CGPoint, CGPoint) -> Void
-    let onZoom: (CGFloat) -> Void
-    /// The zoom at the start of a pinch, so the gesture is relative.
-    var zoomBase: () -> CGFloat
+    let reference: CameraPreviewReference
 
     func makeUIView(context: Context) -> PreviewUIView {
         let view = PreviewUIView()
         view.previewLayer.session = session
         view.previewLayer.videoGravity = .resizeAspectFill
-        view.onFocus = onFocus
-        view.onZoom = onZoom
-        view.zoomBase = zoomBase
+        reference.view = view
         return view
     }
 
@@ -25,9 +32,7 @@ struct CameraPreviewView: UIViewRepresentable {
         if uiView.previewLayer.session !== session {
             uiView.previewLayer.session = session
         }
-        uiView.onFocus = onFocus
-        uiView.onZoom = onZoom
-        uiView.zoomBase = zoomBase
+        reference.view = uiView
         uiView.updateRotation()
     }
 
@@ -35,17 +40,11 @@ struct CameraPreviewView: UIViewRepresentable {
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
         var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
 
-        var onFocus: ((CGPoint, CGPoint) -> Void)?
-        var onZoom: ((CGFloat) -> Void)?
-        var zoomBase: (() -> CGFloat)?
-        private var startZoom: CGFloat = 1
-
         override init(frame: CGRect) {
             super.init(frame: frame)
-            let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
-            addGestureRecognizer(tap)
-            let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
-            addGestureRecognizer(pinch)
+            // The preview spans the whole screen. If it took touches, it would
+            // sit in front of every SwiftUI control and swallow the tap.
+            isUserInteractionEnabled = false
             isAccessibilityElement = true
             accessibilityLabel = "Camera preview"
         }
@@ -75,22 +74,6 @@ struct CameraPreviewView: UIViewRepresentable {
             }
         }
 
-        @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
-            let point = gesture.location(in: self)
-            let normalized = previewLayer.captureDevicePointConverted(fromLayerPoint: point)
-            onFocus?(normalized, point)
-        }
-
-        @objc private func handlePinch(_ gesture: UIPinchGestureRecognizer) {
-            switch gesture.state {
-            case .began:
-                startZoom = zoomBase?() ?? 1
-            case .changed:
-                onZoom?(min(max(startZoom * gesture.scale, 1), 12))
-            default:
-                break
-            }
-        }
     }
 }
 
