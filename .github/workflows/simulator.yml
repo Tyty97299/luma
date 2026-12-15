@@ -158,10 +158,19 @@ jobs:
         if: always()
         run: |
           python3 - <<'PY'
-          import glob, json, os, shutil, subprocess, sys
+          import glob, json, os, re, shutil, subprocess, sys
 
           os.makedirs("screenshots", exist_ok=True)
           exported = []
+          expected = [
+              "00-cold-launch", "01-launch", "02-settings",
+              "03-settings-calibration", "03b-settings-permissions",
+              "04-calibration", "05-calibration-empty",
+              "06-compare", "07-compare-empty", "08-gallery-empty",
+              "09-camera-denied-card", "10-camera-denied-empty",
+              "11-photos-denied-card", "12-photos-denied-settings",
+          ]
+          allowed = set(expected) | {"debug-missing-screen", "debug-alert-allow", "debug-alert-deny"}
 
           for result in sorted(glob.glob("results/*.xcresult")):
               out = result + ".attachments"
@@ -193,25 +202,19 @@ jobs:
                   src = os.path.join(out, entry["exportedFileName"])
                   raw_name = entry.get("suggestedHumanReadableName") or entry.get("name") or entry["exportedFileName"]
                   base = os.path.basename(str(raw_name))
-                  if base.startswith(("Screen-Recording", "Synthesized-Event")):
+                  if not base.lower().endswith(".png"):
                       continue
-                  if os.path.exists(src) and os.path.getsize(src) > 8 * 1024 * 1024:
+                  stem = re.sub(r"_0_[0-9A-Fa-f-]{36}(?=\.[A-Za-z0-9]+$)", "", base)
+                  stem = os.path.splitext(stem)[0]
+                  if stem not in allowed:
                       continue
-                  name = base.strip().replace(" ", "-")
-                  if not name.lower().endswith(".png"):
-                      name += ".png"
+                  if os.path.getsize(src) > 8 * 1024 * 1024:
+                      continue
+                  name = re.sub(r"[^A-Za-z0-9._-]+", "-", stem) + ".png"
                   if os.path.exists(src):
                       shutil.copyfile(src, os.path.join("screenshots", name))
                       exported.append((name, os.path.getsize(src)))
 
-          expected = [
-              "00-cold-launch", "01-launch", "02-settings",
-              "03-settings-calibration", "03b-settings-permissions",
-              "04-calibration", "05-calibration-empty",
-              "06-compare", "07-compare-empty", "08-gallery-empty",
-              "09-camera-denied-card", "10-camera-denied-empty",
-              "11-photos-denied-card", "12-photos-denied-settings",
-          ]
           missing, tiny = [], []
           for name in expected:
               path = os.path.join("screenshots", name + ".png")
