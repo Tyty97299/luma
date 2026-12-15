@@ -157,16 +157,14 @@ extension EnginePictureTests {
     func ciCentre(_ image: CIImage, context: CIContext, width: Int = 5, height: Int = 5) -> (Float, Float, Float)? {
         var output = [Float](repeating: 0, count: width * height * 4)
         let space = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3) ?? CGColorSpaceCreateDeviceRGB()
-        let ok: Bool = output.withUnsafeMutableBytes { bytes in
-            guard let base = bytes.baseAddress else { return false }
+        output.withUnsafeMutableBytes { bytes in
+            guard let base = bytes.baseAddress else { return }
             context.render(image, toBitmap: base, rowBytes: width * 16,
                            bounds: CGRect(x: 0, y: 0, width: width, height: height),
                            format: .RGBAf, colorSpace: space)
-            let index = ((height / 2) * width + width / 2) * 4
-            return output[index].isFinite && output[index + 1].isFinite && output[index + 2].isFinite
         }
-        guard ok else { return nil }
         let index = ((height / 2) * width + width / 2) * 4
+        guard output[index].isFinite, output[index + 1].isFinite, output[index + 2].isFinite else { return nil }
         return (output[index], output[index + 1], output[index + 2])
     }
 #endif
