@@ -39,12 +39,12 @@ extension EnginePictureTests {
         // The gains come from the app's own Bright Night ladder, not a
         // hand-written list: three steps at -2, 0 and +2 EV (shutter x1/4, x1,
         // x4, equal ISO), so PhotoTuning.exposureGain reads 4, 1 and 0.25.
-        let steps = CaptureMode.brightNight.steps(baseSeconds: 1.0 / 60.0, iso: 100,
-                                                  minSeconds: 1.0 / 8000.0, maxSeconds: 4.0)
-        XCTAssertEqual(steps.count, 3)
-        let gains = steps.map { step in
+        let modeSteps = CaptureMode.brightNight.steps(baseSeconds: 1.0 / 60.0, iso: 100,
+                                                       minSeconds: 1.0 / 8000.0, maxSeconds: 4.0)
+        XCTAssertEqual(modeSteps.count, 3)
+        let gains = modeSteps.map { step in
             PhotoTuning.exposureGain(seconds: step.seconds, iso: step.iso,
-                                     referenceSeconds: steps[1].seconds, referenceISO: steps[1].iso)
+                                     referenceSeconds: modeSteps[1].seconds, referenceISO: modeSteps[1].iso)
         }
 
         // Highlight headroom: scene 1.6 linear. The base frame clips at 1.0.
