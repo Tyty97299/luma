@@ -65,6 +65,8 @@ struct CaptureBundle {
     var mode: CaptureMode = .photo
     /// Frames the capture layer left out because the phone moved.
     var droppedFrames: Int = 0
+    /// The phone roll at the press, in degrees. Zero when motion is unknown.
+    var rollDegrees: Double = 0
 }
 
 /// What the engine returned.

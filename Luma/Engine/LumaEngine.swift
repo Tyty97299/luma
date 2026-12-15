@@ -10,10 +10,10 @@ import UniformTypeIdentifiers
 ///
 /// Stages, in order: read the Bayer frame and demosaic it ourselves, subtract
 /// the dark bias, align every frame to the reference, merge in tiles (mean,
-/// fusion, lighten or star stack), apply white balance, tone map with region
-/// curves, denoise with an edge-aware filter tuned by ISO and lens, add
-/// multi-scale detail with a halo guard, protect skin, apply the look, then
-/// encode 10-bit Display P3 once.
+/// fusion, lighten or star stack), straighten the horizon, apply white balance,
+/// tone map with region curves, denoise with an edge-aware filter tuned by ISO
+/// and lens, add multi-scale detail with a halo guard, protect skin, apply the
+/// look, then encode 10-bit Display P3 once.
 ///
 /// The heavy work runs on the GPU. The caller runs this off the main thread and
 /// receives progress through the report closure.
@@ -158,6 +158,8 @@ final class LumaEngine {
         var budget = DeviceBudget()
         /// Per-stage timings, peak memory and thermal state. Off by default.
         var measure: Bool = false
+        /// Straighten the horizon from the roll the camera recorded.
+        var straightenHorizon: Bool = false
     }
 
     func develop(_ request: Request, report: (Double, String) -> Void) throws -> DevelopedPhoto {
@@ -282,6 +284,33 @@ final class LumaEngine {
         } else if decoded.count > 1, kernels == nil {
             mergeNote = "Single frame: this iPhone cannot run the merge kernels."
             sourceNote = "\(sourceNote) · \(mergeNote ?? "")"
+        }
+
+        // The horizon: one rotation of the merged frame, then the largest
+        // upright crop. The flat field already ran in sensor space, where its
+        // map belongs, and every frame is upright here, so this is the only
+        // rotation and the EXIF orientation stays 1.
+        var straightenNote: String?
+        if let plan = GeometryMath.straightenPlan(rollDegrees: bundle.rollDegrees,
+                                                  width: Int(reference.extent.width.rounded()),
+                                                  height: Int(reference.extent.height.rounded()),
+                                                  enabled: request.straightenHorizon) {
+            stage(0.46, "Straightening horizon")
+            let radians = plan.rotationDegrees * .pi / 180
+            let rotated = reference.transformed(by: CGAffineTransform(rotationAngle: CGFloat(radians)))
+            let centre = CGPoint(x: rotated.extent.midX, y: rotated.extent.midY)
+            let rect = CGRect(x: (centre.x - CGFloat(plan.width) / 2).rounded(),
+                              y: (centre.y - CGFloat(plan.height) / 2).rounded(),
+                              width: CGFloat(plan.width),
+                              height: CGFloat(plan.height))
+            reference = rotated.cropped(to: rect)
+                .transformed(by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
+            straightenNote = String(format: "straightened %.1f°", abs(bundle.rollDegrees))
+            sourceNote += " · \(straightenNote ?? "")"
+        }
+        if request.measure {
+            sourceNote += String(format: " · roll %.1f°", bundle.rollDegrees)
+            if straightenNote == nil { sourceNote += " · not straightened" }
         }
 
         stage(0.50, "White balance")
