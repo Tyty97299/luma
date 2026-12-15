@@ -87,7 +87,8 @@ jobs:
           xcrun simctl launch "$UDID" com.tyty97299.luma
           sleep 4
           xcrun simctl io "$UDID" screenshot screenshots/00-cold-launch.png
-          if ! xcrun simctl spawn "$UDID" launchctl list | grep -q "UIKitApplication:com.tyty97299.luma"; then
+          xcrun simctl spawn "$UDID" launchctl list > /tmp/luma-launchctl.txt
+          if ! grep -q "UIKitApplication:com.tyty97299.luma" /tmp/luma-launchctl.txt; then
             echo "::error title=Simulator::app is not running 4 seconds after launch"
             exit 1
           fi
