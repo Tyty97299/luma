@@ -213,6 +213,18 @@ final class LumaEngine {
             sourceNote += String(format: " · scaled to %.1f MP for memory", Double(budgetPixels) / 1_000_000)
         }
 
+        // Exposure gain of each frame in the reference frame's units, from the
+        // shutter time and ISO the capture recorded. A same-exposure stack
+        // (mean, star, lighten) gets all ones.
+        let referenceExposure = referenceFrame.exposureSeconds > 0 && referenceFrame.iso > 0
+        var frameGains: [Float] = bundle.frames.map { frame in
+            guard referenceExposure, frame.exposureSeconds > 0, frame.iso > 0 else { return 1 }
+            return PhotoTuning.exposureGain(seconds: frame.exposureSeconds,
+                                            iso: frame.iso,
+                                            referenceSeconds: referenceFrame.exposureSeconds,
+                                            referenceISO: referenceFrame.iso)
+        }
+
         // One decoded frame is a full-size RGBA16 texture. A 7-frame 12 MP
         // stack is 672 MB before the merge starts, so trim to what fits.
         var memoryTrimNote: String?
@@ -230,6 +242,11 @@ final class LumaEngine {
             }
             trimmedCount = decoded.count - trimmed.count
             decoded = trimmed
+            let referenceGain = frameGains[min(referenceIndex, frameGains.count - 1)]
+            frameGains = Array(frameGains.prefix(maxFrames))
+            if referenceIndex >= maxFrames {
+                frameGains[maxFrames - 1] = referenceGain
+            }
             reference = decoded[newReference].image
             memoryTrimNote = "\(trimmedCount) frame\(trimmedCount == 1 ? "" : "s") skipped: memory ceiling"
             sourceNote += " · \(memoryTrimNote ?? "")"
@@ -244,6 +261,7 @@ final class LumaEngine {
         if decoded.count > 1, mode != .single, let kernels {
             stage(0.14, "Aligning \(decoded.count) frames")
             var aligned: [CIImage] = []
+            var alignedGains: [Float] = []
             var rejected = 0
             let referencePlane = FrameAligner.lumaPlane(from: reference, context: context)
             for (index, frame) in decoded.enumerated() {
@@ -264,11 +282,12 @@ final class LumaEngine {
                     }
                 }
                 aligned.append(image.oriented(.up))
+                alignedGains.append(index < frameGains.count ? frameGains[index] : 1)
             }
 
             if aligned.count >= 2 {
                 stage(0.30, mergeStage(mode))
-                if let result = mergeTiled(aligned, mode: mode, extent: reference.extent.integral, ceiling: ceiling, kernels: kernels) {
+                if let result = mergeTiled(aligned, gains: alignedGains, mode: mode, extent: reference.extent.integral, ceiling: ceiling, kernels: kernels) {
                     reference = result.image
                     mergeNote = result.note
                     merged = true
@@ -424,6 +443,9 @@ final class LumaEngine {
             SIMD3<Float>(bayer.cameraToP3[3], bayer.cameraToP3[4], bayer.cameraToP3[5]),
             SIMD3<Float>(bayer.cameraToP3[6], bayer.cameraToP3[7], bayer.cameraToP3[8])
         ])
+        let demosaicTuning = PhotoTuning.demosaic()
+        var tune = SIMD4<Float>(demosaicTuning.greenGradient, demosaicTuning.edgeDirected,
+                                demosaicTuning.clampGreen, 0)
 
         do {
             try dispatch(kernels.demosaic, width: bayer.width, height: bayer.height) { encoder in
@@ -436,6 +458,7 @@ final class LumaEngine {
                 encoder.setBytes(&wb, length: MemoryLayout<SIMD3<Float>>.size, index: 3)
                 encoder.setBytes(&biasStrength, length: MemoryLayout<Float>.size, index: 4)
                 encoder.setBytes(&matrix, length: MemoryLayout<simd_float3x3>.size, index: 5)
+                encoder.setBytes(&tune, length: MemoryLayout<SIMD4<Float>>.size, index: 6)
             }
         } catch {
             return nil
@@ -465,6 +488,7 @@ final class LumaEngine {
     // MARK: - Merge
 
     private func mergeTiled(_ images: [CIImage],
+                            gains: [Float],
                             mode: MergeKind,
                             extent: CGRect,
                             ceiling: Int,
@@ -489,22 +513,30 @@ final class LumaEngine {
                 case .mean, .star:
                     try mergeMean(inputs: inputs, output: output, tile: tile, offset: offset, kernels: kernels)
                 case .lighten:
-                    try mergeLighten(inputs: inputs, output: output, tile: tile, offset: offset, kernels: kernels)
+                    try mergeLighten(inputs: inputs, gains: gains, output: output,
+                                     tile: tile, offset: offset, kernels: kernels)
                 case .fuse:
                     guard inputs.count >= 3 else { return nil }
+                    let bracket = PhotoTuning.bracket()
+                    var shadowHigh = bracket.shadowHigh
+                    var shadowPower = bracket.shadowPower
+                    var highlightLow = bracket.highlightLow
+                    var highlightHigh = bracket.highlightHigh
+                    var tileOffset = offset
+                    let frameGains = SIMD3<Float>(gains.count > 0 ? gains[0] : 1,
+                                                  gains.count > 1 ? gains[1] : 1,
+                                                  gains.count > 2 ? gains[2] : 1)
                     try dispatch(kernels.fuse, width: tile.width, height: tile.height) { encoder in
                         encoder.setTexture(inputs[0], index: 0)
                         encoder.setTexture(inputs[1], index: 1)
                         encoder.setTexture(inputs[2], index: 2)
                         encoder.setTexture(output, index: 3)
-                        var contrastPower: Float = 1.4
-                        var saturationPower: Float = 1.1
-                        var exposurePower: Float = 2.6
-                        var tileOffset = offset
-                        encoder.setBytes(&contrastPower, length: MemoryLayout<Float>.size, index: 0)
-                        encoder.setBytes(&saturationPower, length: MemoryLayout<Float>.size, index: 1)
-                        encoder.setBytes(&exposurePower, length: MemoryLayout<Float>.size, index: 2)
-                        encoder.setBytes(&tileOffset, length: MemoryLayout<SIMD2<Int32>>.size, index: 3)
+                        encoder.setBytes(&shadowHigh, length: MemoryLayout<Float>.size, index: 0)
+                        encoder.setBytes(&shadowPower, length: MemoryLayout<Float>.size, index: 1)
+                        encoder.setBytes(&highlightLow, length: MemoryLayout<Float>.size, index: 2)
+                        encoder.setBytes(&highlightHigh, length: MemoryLayout<Float>.size, index: 3)
+                        encoder.setBytes(&tileOffset, length: MemoryLayout<SIMD2<Int32>>.size, index: 4)
+                        encoder.setBytes(&frameGains, length: MemoryLayout<SIMD3<Float>>.size, index: 5)
                     }
                 case .single:
                     try dispatch(kernels.copy, width: tile.width, height: tile.height) { encoder in
@@ -591,30 +623,35 @@ final class LumaEngine {
         }
     }
 
+    /// One `luma_lighten` pass over up to seven frames. The kernel pads unused
+    /// slots with inputs[0], so the engine always binds all seven textures.
     private func mergeLighten(inputs: [MTLTexture],
+                              gains: [Float],
                               output: MTLTexture,
                               tile: TilePlanner.Tile,
                               offset: SIMD2<Int32>,
                               kernels: Kernels) throws {
-        var accumulator = inputs[0]
-        for index in 1..<inputs.count {
-            guard let next = makeTexture(width: tile.width, height: tile.height) else {
-                throw EngineError.gpuUnavailable
-            }
-            try dispatch(kernels.lighten, width: tile.width, height: tile.height) { encoder in
-                encoder.setTexture(accumulator, index: 0)
-                encoder.setTexture(inputs[index], index: 1)
-                encoder.setTexture(next, index: 2)
-                var zero = SIMD2<Int32>(0, 0)
-                encoder.setBytes(&zero, length: MemoryLayout<SIMD2<Int32>>.size, index: 0)
-            }
-            accumulator = next
+        guard inputs.count >= 1, inputs.count <= 7 else { throw EngineError.gpuUnavailable }
+        var count = Int32(inputs.count)
+        var highlightHigh = PhotoTuning.bracket().highlightHigh
+        var padded = [Float](repeating: 1, count: 7)
+        for index in 0..<inputs.count {
+            padded[index] = index < gains.count ? gains[index] : 1
         }
-        try dispatch(kernels.copy, width: tile.width, height: tile.height) { encoder in
-            encoder.setTexture(accumulator, index: 0)
-            encoder.setTexture(output, index: 1)
-            var tileOffset = offset
-            encoder.setBytes(&tileOffset, length: MemoryLayout<SIMD2<Int32>>.size, index: 0)
+        var tileOffset = offset
+        try dispatch(kernels.lighten, width: tile.width, height: tile.height) { encoder in
+            for index in 0..<7 {
+                encoder.setTexture(index < inputs.count ? inputs[index] : inputs[0], index: index)
+            }
+            encoder.setTexture(output, index: 7)
+            encoder.setBytes(&count, length: MemoryLayout<Int32>.size, index: 0)
+            encoder.setBytes(&tileOffset, length: MemoryLayout<SIMD2<Int32>>.size, index: 1)
+            padded.withUnsafeBytes { bytes in
+                if let base = bytes.baseAddress {
+                    encoder.setBytes(base, length: 7 * MemoryLayout<Float>.size, index: 2)
+                }
+            }
+            encoder.setBytes(&highlightHigh, length: MemoryLayout<Float>.size, index: 3)
         }
     }
 
@@ -655,14 +692,10 @@ final class LumaEngine {
         return CIImage(mtlTexture: output, options: [.colorSpace: linearSpace])?.cropped(to: extent)
     }
 
+    /// The same `CIColorMatrix` white balance the picture bench runs, from
+    /// `PhotoLook` in LumaMath.
     private func applyWhiteBalance(_ image: CIImage, kelvin: Double) -> CIImage {
-        let gains = RawDeveloper.whiteBalanceGains(kelvin: kelvin)
-        let filter = CIFilter(name: "CIColorMatrix")
-        filter?.setValue(image, forKey: kCIInputImageKey)
-        filter?.setValue(CIVector(x: gains.red, y: 0, z: 0, w: 0), forKey: "inputRVector")
-        filter?.setValue(CIVector(x: 0, y: gains.green, z: 0, w: 0), forKey: "inputGVector")
-        filter?.setValue(CIVector(x: 0, y: 0, z: gains.blue, w: 0), forKey: "inputBVector")
-        return filter?.outputImage ?? image
+        PhotoLook.applyWhiteBalance(image, kelvin: kelvin)
     }
 
     private func toneMap(_ image: CIImage,
@@ -825,30 +858,9 @@ final class LumaEngine {
         }
     }
 
+    /// The same look chain the picture bench runs, from `PhotoLook` in LumaMath.
     private func applyLook(_ image: CIImage, look: Look) -> CIImage {
-        var result = image
-        if look.isMonochrome {
-            result = result.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0])
-        } else {
-            result = result.applyingFilter("CIColorControls", parameters: [
-                kCIInputSaturationKey: look.saturation,
-                kCIInputContrastKey: 1.0,
-                kCIInputBrightnessKey: 0.0
-            ])
-            if look.warmth != 0 {
-                result = result.applyingFilter("CITemperatureAndTint", parameters: [
-                    "inputNeutral": CIVector(x: 6500, y: 0),
-                    "inputTargetNeutral": CIVector(x: 6500 + look.warmth, y: 0)
-                ])
-            }
-            if look == .standard || look == .vivid || look == .warm {
-                result = result.applyingFilter("CIVignette", parameters: [
-                    kCIInputIntensityKey: 0.22,
-                    kCIInputRadiusKey: 1.9
-                ])
-            }
-        }
-        return result
+        PhotoLook.applyLook(image, look: look)
     }
 
     /// A 32 x 32 mask of the detected faces, for Night Portrait. Detection only:
