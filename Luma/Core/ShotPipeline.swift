@@ -12,7 +12,7 @@ enum ShotPipeline {
                                library: ShotLibrary,
                                calibration: CalibrationStore,
                                tuning: LensTuningStore,
-                               progress: @escaping (Double, String) -> Void) async throws -> Shot {
+                               progress: @escaping @MainActor @Sendable (Double, String) -> Void) async throws -> Shot {
         guard bundle.frames.isEmpty == false else { throw CaptureError.emptyFrame }
         let reference = bundle.frames[min(max(bundle.referenceIndex, 0), bundle.frames.count - 1)]
         let output = FileManager.default.temporaryDirectory
@@ -42,7 +42,7 @@ enum ShotPipeline {
 
         let developed = try await Task.detached(priority: .userInitiated) {
             try LumaEngine.shared.develop(request) { value, text in
-                DispatchQueue.main.async {
+                Task { @MainActor in
                     progress(value, text)
                 }
             }

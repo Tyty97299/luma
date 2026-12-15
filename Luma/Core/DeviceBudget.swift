@@ -1,10 +1,9 @@
 import Foundation
 import UIKit
 
-/// What the phone can afford right now.
-///
-/// The engine and the capture layer ask this before a stack, so a hot phone
-/// lowers the frame count instead of throttling in the middle of a shot.
+/// What this phone can do right now, read from the device. The capture layer
+/// asks this before a stack, so a hot phone lowers the frame count instead of
+/// throttling in the middle of a shot.
 struct DeviceBudget {
     enum Level: String {
         case full
@@ -32,6 +31,7 @@ struct DeviceBudget {
     var allowsFullStack: Bool { level == .full || level == .warm }
 
     /// Read the thermal state, the battery and the memory the app may use.
+    @MainActor
     static func measure() -> DeviceBudget {
         var budget = DeviceBudget()
         let process = ProcessInfo.processInfo

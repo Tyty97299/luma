@@ -1,6 +1,7 @@
 import UIKit
 
 /// Every control gives a short, consistent tap. No haptics on a slider drag frame.
+@MainActor
 enum Haptics {
     private static let light = UIImpactFeedbackGenerator(style: .light)
     private static let medium = UIImpactFeedbackGenerator(style: .medium)

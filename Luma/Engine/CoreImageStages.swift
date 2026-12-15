@@ -2,6 +2,7 @@ import Foundation
 #if canImport(CoreImage)
 import CoreImage
 import CoreGraphics
+import os
 
 /// The colour stages the engine runs through CoreImage.
 ///
@@ -35,7 +36,7 @@ enum PhotoLook {
     /// Saturation and warmth run through a 32-cube `CIColorCube` instead of
     /// `CIColorControls` + `CITemperatureAndTint`: those filters pushed a
     /// saturated highlight channel above 1.0 and a warm white above 1.0, which
-    /// clipped at encode. The cube keeps the pixel's luma, compresses only the
+    /// clipped at encode. The cube keeps the same luma, compresses only the
     /// chroma that would leave [0, 1], maps black to black and never leaves
     /// the range. `CIVignette` only multiplies by a value at or below 1.
     static func applyLook(_ image: CIImage, look: Look) -> CIImage {
@@ -55,8 +56,7 @@ enum PhotoLook {
 
     // MARK: - Look cube
 
-    private static let cubeLock = NSLock()
-    private static var cubes: [String: Data] = [:]
+    private static let cubes = OSAllocatedUnfairLock(initialState: [String: Data]())
 
     /// RGB multipliers for the look's warmth, normalised so the largest is 1:
     /// white (1, 1, 1) moves toward the warmer light without passing 1.0.
@@ -96,30 +96,30 @@ enum PhotoLook {
     /// RGBA float cube data, red varying fastest, corners at exact 0 and 1 so
     /// black stays black and white stays white.
     private static func cubeData(for look: Look, size: Int) -> Data {
-        cubeLock.lock()
-        defer { cubeLock.unlock() }
-        if let cached = cubes[look.rawValue] { return cached }
-        let warmth = warmthGains(look)
-        let denominator = Double(size - 1)
-        var values = [Float]()
-        values.reserveCapacity(size * size * size * 4)
-        for blue in 0..<size {
-            let b = Double(blue) / denominator
-            for green in 0..<size {
-                let g = Double(green) / denominator
-                for red in 0..<size {
-                    let r = Double(red) / denominator
-                    let mapped = map(r: r, g: g, b: b, look: look, warmth: warmth)
-                    values.append(Float(mapped.0))
-                    values.append(Float(mapped.1))
-                    values.append(Float(mapped.2))
-                    values.append(1)
+        cubes.withLock { cache in
+            if let cached = cache[look.rawValue] { return cached }
+            let warmth = warmthGains(look)
+            let denominator = Double(size - 1)
+            var values = [Float]()
+            values.reserveCapacity(size * size * size * 4)
+            for blue in 0..<size {
+                let b = Double(blue) / denominator
+                for green in 0..<size {
+                    let g = Double(green) / denominator
+                    for red in 0..<size {
+                        let r = Double(red) / denominator
+                        let mapped = map(r: r, g: g, b: b, look: look, warmth: warmth)
+                        values.append(Float(mapped.0))
+                        values.append(Float(mapped.1))
+                        values.append(Float(mapped.2))
+                        values.append(1)
+                    }
                 }
             }
+            let data = values.withUnsafeBufferPointer { Data(buffer: $0) }
+            cache[look.rawValue] = data
+            return data
         }
-        let data = values.withUnsafeBufferPointer { Data(buffer: $0) }
-        cubes[look.rawValue] = data
-        return data
     }
 }
 #endif

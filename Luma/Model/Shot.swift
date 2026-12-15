@@ -1,5 +1,4 @@
 import Foundation
-import CoreGraphics
 
 /// One photo taken with Luma, as stored on disk and in the photo library.
 struct Shot: Identifiable, Codable, Hashable, Sendable {
@@ -39,7 +38,7 @@ struct Shot: Identifiable, Codable, Hashable, Sendable {
 }
 
 /// A frame straight from the camera, before the engine touches it.
-struct CapturedFrame {
+struct CapturedFrame: Sendable {
     var url: URL
     var isRaw: Bool
     var iso: Float
@@ -56,7 +55,7 @@ struct CapturedFrame {
 }
 
 /// What one shutter press produced.
-struct CaptureBundle {
+struct CaptureBundle: Sendable {
     var frames: [CapturedFrame]
     var referenceIndex: Int
     var usedNightStack: Bool
@@ -72,7 +71,7 @@ struct CaptureBundle {
 }
 
 /// What the engine returned.
-struct DevelopedPhoto {
+struct DevelopedPhoto: Sendable {
     var url: URL
     var pixelWidth: Int
     var pixelHeight: Int
@@ -80,6 +79,5 @@ struct DevelopedPhoto {
     var merged: Bool
     var mergeNote: String?
     var sourceNote: String
-    var thumbnail: CGImage?
     var metrics: EngineMetrics? = nil
 }

@@ -17,12 +17,8 @@ import UniformTypeIdentifiers
 ///
 /// The heavy work runs on the GPU. The caller runs this off the main thread and
 /// receives progress through the report closure.
-final class LumaEngine {
+final class LumaEngine: Sendable {
     static let shared = LumaEngine()
-
-    /// Non-nil when one or more compute kernels failed to load. The app shows
-    /// this rather than silently running a degraded pipeline.
-    private(set) static var kernelReport: String?
 
     private let device: MTLDevice?
     private let commandQueue: MTLCommandQueue?
@@ -33,7 +29,7 @@ final class LumaEngine {
         ?? CGColorSpaceCreateDeviceRGB()
     private let kernels: Kernels?
 
-    struct Kernels {
+    struct Kernels: Sendable {
         let demosaic: MTLComputePipelineState
         let flat: MTLComputePipelineState
         let denoise: MTLComputePipelineState
@@ -80,12 +76,10 @@ final class LumaEngine {
 
     private static func loadKernels(device: MTLDevice?) -> Kernels? {
         guard let device else {
-            kernelReport = "No Metal device."
             return nil
         }
         guard let library = device.makeDefaultLibrary() else {
-            kernelReport = "default.metallib is not in the app bundle."
-            NSLog("Luma engine: %@", kernelReport ?? "")
+            NSLog("Luma engine: %@", "default.metallib is not in the app bundle.")
             return nil
         }
         var missing: [String] = []
@@ -118,11 +112,9 @@ final class LumaEngine {
               let demosaic, let flat, let denoise, let fuse, let stack,
               let stack4, let stack3, let combine, let lighten, let copy,
               let tonemap, let detail, let skin else {
-            kernelReport = "Engine kernels missing: \(missing.joined(separator: ", "))"
-            NSLog("Luma engine: %@", kernelReport ?? "")
+            NSLog("Luma engine: %@", "Engine kernels missing: \(missing.joined(separator: ", "))")
             return nil
         }
-        kernelReport = nil
         return Kernels(demosaic: demosaic,
                        flat: flat,
                        denoise: denoise,
@@ -140,7 +132,7 @@ final class LumaEngine {
 
     // MARK: - Develop
 
-    struct Request {
+    struct Request: Sendable {
         var bundle: CaptureBundle
         var look: Look
         var denoise: Double
@@ -162,7 +154,7 @@ final class LumaEngine {
         var straightenHorizon: Bool = false
     }
 
-    func develop(_ request: Request, report: (Double, String) -> Void) throws -> DevelopedPhoto {
+    func develop(_ request: Request, report: @escaping @Sendable (Double, String) -> Void) throws -> DevelopedPhoto {
         let start = Date()
         let recorder: MetricsRecorder? = request.measure ? MetricsRecorder() : nil
         func stage(_ value: Double, _ text: String) {
@@ -389,14 +381,13 @@ final class LumaEngine {
         guard extent.width > 0, extent.height > 0 else { throw EngineError.decodeFailed }
         guard let cgImage = context.createCGImage(reference.clampedToExtent().cropped(to: extent),
                                                   from: extent,
-                                                  format: .RGBA16,
+                                                  format: .RGB10,
                                                   colorSpace: outputSpace) else {
             throw EngineError.encodeFailed
         }
 
         try writeHEIF(cgImage, to: request.outputURL, frame: referenceFrame, mode: request.mode)
 
-        let thumbnail = makeThumbnail(cgImage)
         let milliseconds = Int(Date().timeIntervalSince(start) * 1000)
         report(1.0, "Saved")
 
@@ -416,7 +407,6 @@ final class LumaEngine {
                               merged: merged,
                               mergeNote: mergeNote,
                               sourceNote: finalNote,
-                              thumbnail: thumbnail,
                               metrics: metrics)
     }
 
@@ -1038,23 +1028,6 @@ final class LumaEngine {
         } catch {
             throw EngineError.encodeFailed
         }
-    }
-
-    private func makeThumbnail(_ image: CGImage) -> CGImage? {
-        let maxSide: CGFloat = 480
-        let scale = min(1, maxSide / max(CGFloat(image.width), CGFloat(image.height)))
-        let width = max(1, Int(CGFloat(image.width) * scale))
-        let height = max(1, Int(CGFloat(image.height) * scale))
-        guard let context = CGContext(data: nil,
-                                      width: width,
-                                      height: height,
-                                      bitsPerComponent: 8,
-                                      bytesPerRow: 0,
-                                      space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
-        context.interpolationQuality = .high
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return context.makeImage()
     }
 
     static func exifDateString(_ date: Date) -> String {
