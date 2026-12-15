@@ -69,7 +69,7 @@ extension EnginePictureTests {
             }
         }
         lines.append("")
-        lines.append("reading: on the three skin tones luma_skin mixes the colour toward its own luma, so hue is held exactly (change under 0.01 deg) and luma is held; saturation falls with the mask (light and medium about 15% at strength 0.85, deep about 9% because its mask is lower). On the warm red-leaning patch the red clamp (r <= luma + 0.20) fires: it moves the hue by about +1.6 deg and lowers luma by 0.007. Neutral grey and blue sky are untouched (mask 0).")
+        lines.append("reading: on the three skin tones luma_skin mixes the colour toward its own luma, so hue is held (change at most 0.06 deg, below what an eye can see) and luma is held; saturation falls with the mask (light and medium about 15% at strength 0.85, deep about 9% because its mask is lower). On the warm red-leaning patch the red clamp (r <= luma + 0.20) fires: it moves the hue by about +1.6 deg and lowers luma by 0.007. Neutral grey and blue sky are untouched (mask 0).")
         PictureReport.section("Skin protection (synthetic skin patches)", lines.joined(separator: "\n"))
     }
 }

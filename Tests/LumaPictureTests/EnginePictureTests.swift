@@ -56,7 +56,6 @@ func checkerboard(size: Int, cell: Int, dark: Float, bright: Float) -> Plane {
 /// from `PhotoTuning`, the same functions the engine calls. No GPU means a
 /// clean skip and a line in the report; nothing is faked.
 final class EnginePictureTests: XCTestCase {
-    static let lock = NSLock()
     static var device: MTLDevice?
     static var library: MTLLibrary?
     static var unavailable = "not tried"
