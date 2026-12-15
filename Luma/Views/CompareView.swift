@@ -1,5 +1,6 @@
 import PhotosUI
 import SwiftUI
+import UIKit
 
 /// Side by side proof, not a claim: one Luma photo and one iPhone Camera photo,
 /// a split slider, and three measurements taken on the same pixels.
@@ -319,7 +320,9 @@ struct CompareView: View {
                                    lumaRange: lumaMetrics.dynamicRange,
                                    appleRange: appleMetrics.dynamicRange,
                                    lumaPixels: lumaShot?.pixelText ?? "—",
-                                   applePixels: appleImage.map { "\(Int($0.size.width)) x \(Int($0.size.height))" } ?? "—")
+                                   applePixels: appleImage.map { "\(Int($0.size.width)) x \(Int($0.size.height))" } ?? "—",
+                                   lumaMilliseconds: lumaShot?.metrics?.totalMilliseconds,
+                                   lumaPeakMB: lumaShot?.metrics?.peakMegabytes)
         records.insert(record, at: 0)
         if records.count > 40 {
             records.removeLast(records.count - 40)
@@ -345,13 +348,21 @@ struct CompareView: View {
                                 .font(.caption2)
                                 .foregroundStyle(Theme.textTertiary)
                             Spacer()
-                            Text(String(format: "sharp %.1f / %.1f · noise %.2f / %.2f · range %.1f / %.1f",
-                                        record.lumaSharpness, record.appleSharpness,
-                                        record.lumaNoise, record.appleNoise,
-                                        record.lumaRange, record.appleRange))
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(Theme.textSecondary)
-                                .multilineTextAlignment(.trailing)
+                            VStack(alignment: .trailing, spacing: 1) {
+                                Text(String(format: "sharp %.1f / %.1f · noise %.2f / %.2f · range %.1f / %.1f",
+                                            record.lumaSharpness, record.appleSharpness,
+                                            record.lumaNoise, record.appleNoise,
+                                            record.lumaRange, record.appleRange))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(Theme.textSecondary)
+                                    .multilineTextAlignment(.trailing)
+                                if let milliseconds = record.lumaMilliseconds,
+                                   let peak = record.lumaPeakMB {
+                                    Text("engine \(milliseconds) ms · peak \(peak) MB")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(Theme.textTertiary)
+                                }
+                            }
                         }
                     }
                     Text("Luma / iPhone Camera. The log stays on this iPhone.")
@@ -379,4 +390,6 @@ private struct CompareRecord: Codable, Identifiable {
     var appleRange: Double
     var lumaPixels: String
     var applePixels: String
+    var lumaMilliseconds: Int? = nil
+    var lumaPeakMB: Int? = nil
 }
