@@ -16,10 +16,7 @@ struct CameraView: View {
     @State private var captureMode: CaptureMode = .photo
     @State private var overlay: CinemaOverlay = .off
     @State private var zoom: CGFloat = 1
-    @State private var showSettings = false
-    @State private var showGallery = false
-    @State private var showCalibration = false
-    @State private var showIntervalometer = false
+    @State private var activeSheet: CameraSheet?
     @State private var chromeVisible = true
     @State private var interactionTick = 0
     @State private var focusRing: CGPoint?
@@ -34,6 +31,12 @@ struct CameraView: View {
     enum CameraMode: String, CaseIterable {
         case photo = "Photo"
         case pro = "Pro"
+    }
+
+    private enum CameraSheet: String, Identifiable {
+        case settings
+        case gallery
+        var id: String { rawValue }
     }
 
     var body: some View {
@@ -135,26 +138,18 @@ struct CameraView: View {
             withAnimation(.easeInOut(duration: 0.45)) { chromeVisible = false }
         }
         .onChange(of: camera.isCapturing) { _, value in isCapturing = value }
-        .sheet(isPresented: $showSettings) {
-            SettingsView(settings: settings,
-                         permissions: permissions,
-                         camera: camera,
-                         library: library,
-                         calibration: calibration,
-                         tuning: tuning)
-        }
-        .sheet(isPresented: $showGallery) {
-            GalleryView(library: library, settings: settings, camera: camera)
-        }
-        .sheet(isPresented: $showCalibration) {
-            CalibrationView(calibration: calibration, camera: camera)
-        }
-        .sheet(isPresented: $showIntervalometer) {
-            IntervalometerView(camera: camera,
-                               library: library,
-                               settings: settings,
-                               calibration: calibration,
-                               tuning: tuning)
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .settings:
+                SettingsView(settings: settings,
+                             permissions: permissions,
+                             camera: camera,
+                             library: library,
+                             calibration: calibration,
+                             tuning: tuning)
+            case .gallery:
+                GalleryView(library: library, settings: settings, camera: camera)
+            }
         }
     }
 
@@ -207,7 +202,7 @@ struct CameraView: View {
 
                 Button {
                     registerInteraction()
-                    showSettings = true
+                    activeSheet = .settings
                 } label: {
                     Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 16, weight: .semibold))
@@ -297,7 +292,7 @@ struct CameraView: View {
             HStack(alignment: .center) {
                 Button {
                     registerInteraction()
-                    showGallery = true
+                    activeSheet = .gallery
                 } label: {
                     GalleryThumbnail(shot: library.shots.first, library: library)
                 }
