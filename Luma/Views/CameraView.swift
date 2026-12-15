@@ -1,7 +1,7 @@
 import AVFoundation
 import SwiftUI
 
-/// The viewfinder. Glass chrome floats over the image and fades when idle.
+/// The viewfinder. Glass chrome floats over the image and stays readable at all times.
 struct CameraView: View {
     @ObservedObject var settings: LumaSettings
     @ObservedObject var permissions: PermissionStore
@@ -17,8 +17,8 @@ struct CameraView: View {
     @State private var overlay: CinemaOverlay = .off
     @State private var zoom: CGFloat = 1
     @State private var activeSheet: CameraSheet?
-    @State private var chromeVisible = true
-    @State private var interactionTick = 0
+    @State private var previewReference = CameraPreviewReference()
+    @State private var pinchStartZoom: CGFloat?
     @State private var focusRing: CGPoint?
     @State private var isDeveloping = false
     @State private var progress: Double = 0
@@ -45,16 +45,35 @@ struct CameraView: View {
                 Color.black.ignoresSafeArea()
 
                 if permissions.cameraAllowed {
-                    CameraPreviewView(session: camera.session,
-                                      onFocus: { devicePoint, viewPoint in
-                                          focusGesture(devicePoint: devicePoint, viewPoint: viewPoint)
-                                      },
-                                      onZoom: { factor in
-                                          zoom = factor
-                                          camera.setZoom(Double(factor))
-                                      },
-                                      zoomBase: { CGFloat(camera.currentZoom()) })
+                    CameraPreviewView(session: camera.session, reference: previewReference)
                         .ignoresSafeArea()
+                        .allowsHitTesting(false)
+
+                    // Focus and zoom layer. It sits under the chrome, so buttons
+                    // always win a tap and the rest of the screen focuses or zooms.
+                    Rectangle()
+                        .fill(Color.clear)
+                        .contentShape(Rectangle())
+                        .ignoresSafeArea()
+                        .gesture(
+                            SpatialTapGesture(coordinateSpace: .global)
+                                .onEnded { value in
+                                    focusGesture(atWindowPoint: value.location,
+                                                 rootOrigin: proxy.frame(in: .global).origin)
+                                }
+                        )
+                        .simultaneousGesture(
+                            MagnifyGesture(minimumScaleDelta: 0.01)
+                                .onChanged { value in
+                                    let base = pinchStartZoom ?? CGFloat(camera.currentZoom())
+                                    if pinchStartZoom == nil { pinchStartZoom = base }
+                                    let next = min(max(base * value.magnification, 1), 12)
+                                    zoom = next
+                                    camera.setZoom(Double(next))
+                                }
+                                .onEnded { _ in pinchStartZoom = nil }
+                        )
+                        .accessibilityHidden(true)
                 } else {
                     emptyCameraState
                 }
@@ -74,13 +93,12 @@ struct CameraView: View {
                     GridOverlay()
                         .ignoresSafeArea()
                         .allowsHitTesting(false)
-                        .opacity(chromeVisible ? 1 : 0)
                 }
 
                 if settings.level, permissions.cameraAllowed {
                     LevelIndicator(angle: level.roll)
                         .position(x: proxy.size.width / 2, y: proxy.size.height * 0.5)
-                        .opacity(chromeVisible ? 0.9 : 0)
+                        .opacity(0.9)
                         .allowsHitTesting(false)
                 }
 
@@ -113,7 +131,6 @@ struct CameraView: View {
                 .padding(.horizontal, Theme.Space.screen)
                 .padding(.top, Theme.Space.tight)
                 .padding(.bottom, Theme.Space.small)
-                .opacity(chromeVisible ? 1 : 0.14)
 
                 if let toast {
                     VStack {
@@ -125,17 +142,6 @@ struct CameraView: View {
                     .allowsHitTesting(false)
                 }
             }
-            .simultaneousGesture(TapGesture().onEnded {
-                registerInteraction()
-            })
-        }
-        .task {
-            registerInteraction()
-        }
-        .task(id: interactionTick) {
-            try? await Task.sleep(nanoseconds: 5_000_000_000)
-            guard isDeveloping == false, countdown == nil else { return }
-            withAnimation(.easeInOut(duration: 0.45)) { chromeVisible = false }
         }
         .onChange(of: camera.isCapturing) { _, value in isCapturing = value }
         .sheet(item: $activeSheet) { sheet in
@@ -201,7 +207,6 @@ struct CameraView: View {
                 }
 
                 Button {
-                    registerInteraction()
                     activeSheet = .settings
                 } label: {
                     Image(systemName: "slider.horizontal.3")
@@ -219,7 +224,6 @@ struct CameraView: View {
                     LensRail(lenses: camera.lenses,
                              selected: camera.selectedLensID,
                              zoom: zoom) { lens in
-                        registerInteraction()
                         Haptics.select()
                         Task {
                             await camera.selectLens(lens)
@@ -231,7 +235,6 @@ struct CameraView: View {
                 Spacer()
 
                 Button {
-                    registerInteraction()
                     Haptics.select()
                     let all = CinemaOverlay.allCases
                     let index = all.firstIndex(of: overlay) ?? 0
@@ -285,13 +288,12 @@ struct CameraView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
-            ModeRail(selection: $captureMode, budget: camera.budget) { registerInteraction() }
+            ModeRail(selection: $captureMode, budget: camera.budget)
 
             preflightStrip
 
             HStack(alignment: .center) {
                 Button {
-                    registerInteraction()
                     activeSheet = .gallery
                 } label: {
                     GalleryThumbnail(shot: library.shots.first, library: library)
@@ -308,7 +310,7 @@ struct CameraView: View {
                 Spacer()
 
                 VStack(spacing: 6) {
-                    ModeSwitch(mode: $mode) { registerInteraction() }
+                    ModeSwitch(mode: $mode)
                     Text(mode == .pro ? "MANUAL" : "AUTO")
                         .font(.system(size: 8, weight: .bold))
                         .tracking(1.1)
@@ -408,15 +410,7 @@ struct CameraView: View {
 
     // MARK: - Actions
 
-    private func registerInteraction() {
-        if chromeVisible == false {
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { chromeVisible = true }
-        }
-        interactionTick += 1
-    }
-
     private func cycleFlash() {
-        registerInteraction()
         Haptics.select()
         switch camera.flashSetting {
         case .off: camera.flashSetting = .on
@@ -426,7 +420,6 @@ struct CameraView: View {
     }
 
     private func cycleFormat() {
-        registerInteraction()
         Haptics.select()
         let all = OutputFormat.allCases
         guard let index = all.firstIndex(of: settings.outputFormat) else { return }
@@ -437,7 +430,6 @@ struct CameraView: View {
     }
 
     private func cycleTimer() {
-        registerInteraction()
         Haptics.select()
         switch settings.timerSeconds {
         case 0: settings.timerSeconds = 3
@@ -446,10 +438,12 @@ struct CameraView: View {
         }
     }
 
-    private func focusGesture(devicePoint: CGPoint, viewPoint: CGPoint) {
-        registerInteraction()
+    private func focusGesture(atWindowPoint windowPoint: CGPoint, rootOrigin: CGPoint) {
+        guard permissions.cameraAllowed,
+              let devicePoint = previewReference.devicePoint(fromWindowPoint: windowPoint) else { return }
         Haptics.tap()
         camera.focus(at: devicePoint)
+        let viewPoint = CGPoint(x: windowPoint.x - rootOrigin.x, y: windowPoint.y - rootOrigin.y)
         withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
             focusRing = viewPoint
         }
@@ -466,7 +460,6 @@ struct CameraView: View {
             permissions.openSettings()
             return
         }
-        registerInteraction()
         Task { await runCapture() }
     }
 
@@ -540,7 +533,6 @@ struct CameraView: View {
 private struct ModeRail: View {
     @Binding var selection: CaptureMode
     var budget: DeviceBudget
-    var onTap: () -> Void
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -548,7 +540,6 @@ private struct ModeRail: View {
                 ForEach(CaptureMode.allCases) { mode in
                     let active = mode == selection
                     Button {
-                        onTap()
                         Haptics.select()
                         withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
                             selection = mode
@@ -644,13 +635,11 @@ private struct LensRail: View {
 
 private struct ModeSwitch: View {
     @Binding var mode: CameraView.CameraMode
-    var onTap: () -> Void
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(CameraView.CameraMode.allCases, id: \.self) { item in
                 Button {
-                    onTap()
                     Haptics.select()
                     withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { mode = item }
                 } label: {
