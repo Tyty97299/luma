@@ -40,7 +40,7 @@ extension EnginePictureTests {
         let highlightScene = Plane.flat(width: 8, height: 8, Pixel(1.6, 1.6, 1.6))
         let highlightOut = try kernel(bracketFrames(highlightScene), device: device)
         let highlight = luma(highlightOut.pixels[4 * 8 + 4])
-        let highlightStops = highlight > 0 ? log2(highlight) : -99
+        let highlightStops = highlight > 0 ? log2(Double(highlight)) : -99.0
 
         // A second patch just above the bright frame's clip point (0.25).
         let midScene = Plane.flat(width: 8, height: 8, Pixel(0.5, 0.5, 0.5))
