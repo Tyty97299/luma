@@ -2,6 +2,7 @@ import CoreImage
 import Foundation
 import ImageIO
 import Metal
+import simd
 import UIKit
 import UniformTypeIdentifiers
 
@@ -158,11 +159,14 @@ final class LumaEngine {
         }
 
         // A very large frame is scaled down only when the phone cannot hold it.
-        let budgetPixels = max(1_000_000, request.budget.maxPixels)
+        // The merge output is one full-size RGBA16 texture, so it counts too.
+        let ceiling = max(192 * 1024 * 1024, Int(ProcessInfo.processInfo.physicalMemory) / 4)
+        let outputLimit = max(1_000_000, ceiling / 16)
+        let budgetPixels = max(1_000_000, min(request.budget.maxPixels, outputLimit))
         if Int(reference.extent.width * reference.extent.height) > budgetPixels {
             let scale = sqrt(Double(budgetPixels) / Double(reference.extent.width * reference.extent.height))
             let transform = CGAffineTransform(scaleX: CGFloat(scale), y: CGFloat(scale))
-            decoded = decoded.map { ($0.image.transformed(by: transform), $0.source, $0.own) }
+            decoded = decoded.map { (image: $0.image.transformed(by: transform), source: $0.source, own: $0.own) }
             reference = decoded[referenceIndex].image
             sourceNote += String(format: " · scaled to %.1f MP for memory", Double(budgetPixels) / 1_000_000)
         }
@@ -196,7 +200,6 @@ final class LumaEngine {
 
             if aligned.count >= 2 {
                 report(0.30, mergeStage(mode))
-                let ceiling = max(192 * 1024 * 1024, Int(ProcessInfo.processInfo.physicalMemory) / 4)
                 if let result = mergeTiled(aligned, mode: mode, extent: reference.extent.integral, ceiling: ceiling, kernels: kernels) {
                     reference = result.image
                     mergeNote = result.note
@@ -227,8 +230,12 @@ final class LumaEngine {
         }
 
         report(0.58, "Tone mapping")
+        let faceMask = request.mode == .nightPortrait ? faceMaskTexture(for: reference) : nil
         reference = toneMap(reference, look: request.look, mode: request.mode, tuning: tuning,
-                            skinProtect: request.skinProtect, kernels: kernels)
+                            skinProtect: request.skinProtect,
+                            faceMask: faceMask,
+                            faceProtect: request.mode == .nightPortrait ? 0.65 : 0,
+                            kernels: kernels)
 
         report(0.70, "Removing noise")
         let iso = referenceFrame.iso
@@ -311,6 +318,11 @@ final class LumaEngine {
         var white = bayer.white
         var wb = SIMD3<Float>(bayer.neutral.0, bayer.neutral.1, bayer.neutral.2)
         var biasStrength: Float = calibration.bias == nil ? 0 : 1
+        var matrix = simd_float3x3(rows: [
+            SIMD3<Float>(bayer.cameraToP3[0], bayer.cameraToP3[1], bayer.cameraToP3[2]),
+            SIMD3<Float>(bayer.cameraToP3[3], bayer.cameraToP3[4], bayer.cameraToP3[5]),
+            SIMD3<Float>(bayer.cameraToP3[6], bayer.cameraToP3[7], bayer.cameraToP3[8])
+        ])
 
         do {
             try dispatch(kernels.demosaic, width: bayer.width, height: bayer.height) { encoder in
@@ -322,6 +334,7 @@ final class LumaEngine {
                 encoder.setBytes(&white, length: MemoryLayout<Float>.size, index: 2)
                 encoder.setBytes(&wb, length: MemoryLayout<SIMD3<Float>>.size, index: 3)
                 encoder.setBytes(&biasStrength, length: MemoryLayout<Float>.size, index: 4)
+                encoder.setBytes(&matrix, length: MemoryLayout<simd_float3x3>.size, index: 5)
             }
         } catch {
             return nil
@@ -335,7 +348,10 @@ final class LumaEngine {
             image = image.oriented(value)
         }
         let megapixels = Double(bayer.width * bayer.height) / 1_000_000
-        return (image, String(format: "Luma demosaic, %.1f MP", megapixels), true)
+        let note = bayer.hasColorMatrix
+            ? String(format: "Luma demosaic and colour matrix, %.1f MP", megapixels)
+            : String(format: "Luma demosaic, no colour matrix in the DNG, %.1f MP", megapixels)
+        return (image, note, true)
     }
 
     // MARK: - Merge
@@ -546,6 +562,8 @@ final class LumaEngine {
                          mode: CaptureMode,
                          tuning: LensTuning,
                          skinProtect: Bool,
+                         faceMask: MTLTexture?,
+                         faceProtect: Float,
                          kernels: Kernels?) -> CIImage {
         guard let kernels else {
             let curve = CIFilter(name: "CIToneCurve")
@@ -560,7 +578,8 @@ final class LumaEngine {
 
         let extent = image.extent.integral
         guard let input = render(image, extent: extent),
-              let output = makeTexture(width: Int(extent.width), height: Int(extent.height)) else { return image }
+              let output = makeTexture(width: Int(extent.width), height: Int(extent.height)),
+              let mask = faceMask ?? makeMapTexture([0], width: 1, height: 1) else { return image }
         do {
             var exposure: Float = 1
             var contrast = Float(look.contrast * tuning.contrast)
@@ -574,9 +593,11 @@ final class LumaEngine {
             var skyLift: Float = mode == .brightNight ? 0.7 : 0.45
             var foliageLift: Float = 0.3
             var skin: Float = skinProtect ? 0.8 : 0
+            var face: Float = faceProtect
             try dispatch(kernels.tonemap, width: output.width, height: output.height) { encoder in
                 encoder.setTexture(input, index: 0)
                 encoder.setTexture(output, index: 1)
+                encoder.setTexture(mask, index: 2)
                 encoder.setBytes(&exposure, length: MemoryLayout<Float>.size, index: 0)
                 encoder.setBytes(&contrast, length: MemoryLayout<Float>.size, index: 1)
                 encoder.setBytes(&shadowLift, length: MemoryLayout<Float>.size, index: 2)
@@ -584,6 +605,7 @@ final class LumaEngine {
                 encoder.setBytes(&skyLift, length: MemoryLayout<Float>.size, index: 4)
                 encoder.setBytes(&foliageLift, length: MemoryLayout<Float>.size, index: 5)
                 encoder.setBytes(&skin, length: MemoryLayout<Float>.size, index: 6)
+                encoder.setBytes(&face, length: MemoryLayout<Float>.size, index: 7)
             }
             return CIImage(mtlTexture: output, options: [.colorSpace: linearSpace])?.cropped(to: extent) ?? image
         } catch {
@@ -721,6 +743,35 @@ final class LumaEngine {
             }
         }
         return result
+    }
+
+    /// A 32 x 32 mask of the detected faces, for Night Portrait. Detection only:
+    /// the mask lifts and protects skin, it never moves or reshapes a face.
+    private func faceMaskTexture(for image: CIImage) -> MTLTexture? {
+        let width = 32
+        let height = 32
+        let extent = image.extent
+        guard extent.width > 0, extent.height > 0 else { return nil }
+        let detector = CIDetector(ofType: CIDetectorTypeFace,
+                                  context: context,
+                                  options: [CIDetectorAccuracy: CIDetectorAccuracyLow])
+        let faces = detector?.features(in: image) ?? []
+        guard faces.isEmpty == false else { return makeMapTexture([0], width: 1, height: 1) }
+        var mask = [Float](repeating: 0, count: width * height)
+        for face in faces {
+            let bounds = face.bounds.insetBy(dx: -face.bounds.width * 0.18,
+                                             dy: -face.bounds.height * 0.18)
+            for y in 0..<height {
+                for x in 0..<width {
+                    let px = extent.minX + (CGFloat(x) + 0.5) / CGFloat(width) * extent.width
+                    let py = extent.minY + (CGFloat(y) + 0.5) / CGFloat(height) * extent.height
+                    if bounds.contains(CGPoint(x: px, y: py)) {
+                        mask[y * width + x] = 1
+                    }
+                }
+            }
+        }
+        return makeMapTexture(mask, width: width, height: height)
     }
 
     // MARK: - GPU helpers
