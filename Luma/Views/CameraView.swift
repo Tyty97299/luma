@@ -171,9 +171,9 @@ struct CameraView: View {
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(camera.flashSetting == .off ? .white : Theme.accent)
                         .frame(width: 44, height: 44)
+                        .glassSurface(cornerRadius: 22, overDark: true)
                 }
                 .buttonStyle(.plain)
-                .glassSurface(cornerRadius: 22, overDark: true)
                 .disabled(camera.capabilities.hasFlash == false)
                 .opacity(camera.capabilities.hasFlash ? 1 : 0.4)
                 .accessibilityLabel("Flash, \(camera.flashSetting.title)")
@@ -186,9 +186,9 @@ struct CameraView: View {
                         .foregroundStyle(settings.outputFormat == .heif ? .white : Theme.accent)
                         .frame(height: 44)
                         .padding(.horizontal, 12)
+                        .glassSurface(cornerRadius: 22, overDark: true)
                 }
                 .buttonStyle(.plain)
-                .glassSurface(cornerRadius: 22, overDark: true)
                 .accessibilityLabel("File format, \(settings.outputFormat.title)")
 
                 if camera.capabilities.hasTorch {
@@ -213,10 +213,11 @@ struct CameraView: View {
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
+                        .glassSurface(cornerRadius: 22, overDark: true)
                 }
                 .buttonStyle(.plain)
-                .glassSurface(cornerRadius: 22, overDark: true)
                 .accessibilityLabel("Settings")
+                .accessibilityValue(activeSheet?.rawValue ?? "none")
             }
 
             HStack(spacing: Theme.Space.tight) {
@@ -252,9 +253,9 @@ struct CameraView: View {
                     .foregroundStyle(overlay == .off ? .white : Theme.accent)
                     .frame(height: 32)
                     .padding(.horizontal, 10)
+                    .glassSurface(cornerRadius: 16, overDark: true)
                 }
                 .buttonStyle(.plain)
-                .glassSurface(cornerRadius: 16, overDark: true)
                 .accessibilityLabel("Cinema overlay, \(overlay.title)")
 
                 Button {
@@ -271,9 +272,9 @@ struct CameraView: View {
                     .foregroundStyle(settings.timerSeconds > 0 ? Theme.accent : .white)
                     .frame(height: 32)
                     .padding(.horizontal, 10)
+                    .glassSurface(cornerRadius: 16, overDark: true)
                 }
                 .buttonStyle(.plain)
-                .glassSurface(cornerRadius: 16, overDark: true)
                 .accessibilityLabel(settings.timerSeconds > 0 ? "Timer \(settings.timerSeconds) seconds" : "Timer off")
             }
         }
@@ -589,9 +590,9 @@ private struct TorchButton: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(isOn ? Theme.accent : .white)
                 .frame(width: 44, height: 44)
+                .glassSurface(cornerRadius: 22, overDark: true)
         }
         .buttonStyle(.plain)
-        .glassSurface(cornerRadius: 22, overDark: true)
         .accessibilityLabel(isOn ? "Torch on" : "Torch off")
     }
 }
