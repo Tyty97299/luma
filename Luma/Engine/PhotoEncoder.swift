@@ -26,6 +26,9 @@ enum PhotoEncoderError: Error {
 }
 
 /// Writes the finished HEIF with the metadata Luma promises in the file itself.
+/// The note uses ASCII only: ImageIO writes non-ASCII EXIF UserComment text as
+/// UTF-8 under an ASCII marker, and reading it back turns characters such as
+/// the middle dot into "?".
 enum PhotoEncoder {
     static let softwareName = "Luma 1.0.1"
 
@@ -43,7 +46,7 @@ enum PhotoEncoder {
             kCGImagePropertyExifFocalLength: metadata.focalLengthMM,
             kCGImagePropertyExifLensModel: metadata.lensName,
             kCGImagePropertyExifDateTimeOriginal: exifDateString(metadata.date),
-            kCGImagePropertyExifUserComment: "Luma engine · \(metadata.modeTitle)"
+            kCGImagePropertyExifUserComment: "Luma engine - \(metadata.modeTitle)"
         ]
         return [
             kCGImagePropertyOrientation: metadata.orientation,
@@ -51,6 +54,7 @@ enum PhotoEncoder {
             kCGImagePropertyProfileName: "Display P3",
             kCGImagePropertyExifDictionary: exif,
             kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFSoftware: softwareName],
+            kCGImagePropertyExifDictionary: exif,
             kCGImageDestinationLossyCompressionQuality: 1.0
         ]
     }

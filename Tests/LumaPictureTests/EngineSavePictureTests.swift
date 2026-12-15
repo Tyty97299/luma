@@ -68,6 +68,12 @@ final class EngineSavePictureTests: XCTestCase {
         return nil
     }
 
+    /// macOS returns the constant name `kCGColorSpaceDisplayP3` for the
+    /// Display P3 space while the file profile is called "Display P3".
+    private func isDisplayP3(_ name: String) -> Bool {
+        name == "Display P3" || name == "kCGColorSpaceDisplayP3"
+    }
+
     private func colorSpaceName(_ image: CGImage?) -> String {
         guard let space = image?.colorSpace else { return "nil" }
         if let name = space.name { return name as String }
@@ -122,8 +128,8 @@ final class EngineSavePictureTests: XCTestCase {
         check(dimsOK, "dimensions")
 
         let cs = colorSpaceName(r1.image)
-        rows.append(line("decoded colour space", "Display P3", cs, cs == "Display P3"))
-        check(cs == "Display P3", "colour space")
+        rows.append(line("decoded colour space", "Display P3 (kCGColorSpaceDisplayP3)", cs, isDisplayP3(cs)))
+        check(isDisplayP3(cs), "colour space")
 
         let model = str(r1.props[kCGImagePropertyColorModel as String]) ?? "nil"
         rows.append(line("ColorModel", "RGB", model, model == "RGB"))
@@ -159,8 +165,8 @@ final class EngineSavePictureTests: XCTestCase {
         check(date == wantDate, "date")
 
         let comment = str(r1.exif[kCGImagePropertyExifUserComment as String]) ?? "nil"
-        rows.append(line("EXIF userComment (photo note)", "Luma engine · Photo", comment, comment == "Luma engine · Photo"))
-        check(comment == "Luma engine · Photo", "userComment")
+        rows.append(line("EXIF userComment (photo note)", "Luma engine - Photo", comment, comment == "Luma engine - Photo"))
+        check(comment == "Luma engine - Photo", "userComment")
 
         let software = str(r1.tiff[kCGImagePropertyTIFFSoftware as String]) ?? "nil"
         rows.append(line("TIFF Software", "Luma 1.0.1", software, software == "Luma 1.0.1"))
@@ -174,7 +180,7 @@ final class EngineSavePictureTests: XCTestCase {
         let o6 = num(r6.props[kCGImagePropertyOrientation as String]).map { Int($0.rounded()) }
         let cs6 = colorSpaceName(r6.image)
         let note6 = str(r6.exif[kCGImagePropertyExifUserComment as String]) ?? "nil"
-        let o6OK = w6 == 120 && h6 == 90 && o6 == 6 && cs6 == "Display P3" && note6 == "Luma engine · Photo"
+        let o6OK = w6 == 120 && h6 == 90 && o6 == 6 && isDisplayP3(cs6) && note6 == "Luma engine - Photo"
         check(o6OK, "orientation 6 portrait")
         rows.append(line("orientation 6, portrait not straightened", "raw 120 x 90, EXIF 6, Display P3, note kept",
                          "raw \(w6.map(String.init) ?? "nil") x \(h6.map(String.init) ?? "nil"), orientation \(o6.map(String.init) ?? "nil"), \(cs6), note \"\(note6)\"", o6OK))
@@ -212,7 +218,7 @@ final class EngineSavePictureTests: XCTestCase {
                 let dh = num(p[kCGImagePropertyPixelHeight as String]).map { Int($0.rounded()) }
                 let dcs = colorSpaceName(CGImageSourceCreateImageAtIndex(source, 0, nil))
                 let dOrientation = num(p[kCGImagePropertyOrientation as String]).map { Int($0.rounded()) }
-                let ok = dw == 96 && dh == 64 && dOrientation == 1 && dcs == "Display P3"
+                let ok = dw == 96 && dh == 64 && dOrientation == 1 && isDisplayP3(dcs)
                 dngText = "ImageIO accepted UTType.dng: read back \(dw.map(String.init) ?? "nil") x \(dh.map(String.init) ?? "nil"), orientation \(dOrientation.map(String.init) ?? "nil"), colour \(dcs)."
                 rows.append(line("DNG round-trip", "96 x 64, orientation 1, Display P3", "\(dw.map(String.init) ?? "nil") x \(dh.map(String.init) ?? "nil"), orientation \(dOrientation.map(String.init) ?? "nil"), \(dcs)", ok))
                 check(ok, "DNG round-trip")
@@ -224,7 +230,7 @@ final class EngineSavePictureTests: XCTestCase {
         }
 
         let report = ([
-            "The app's HEIF writer (`PhotoEncoder.writeHEIF`) through the real ImageIO encoder and decoder. A 96 x 64 Display P3 image carried ISO 800, 1/60 s, 6.86 mm, the lens name, date 2026-05-29 and note \"Luma engine · Photo\". A 120 x 90 image carried orientation 6.",
+            "The app's HEIF writer (`PhotoEncoder.writeHEIF`) through the real ImageIO encoder and decoder. A 96 x 64 Display P3 image carried ISO 800, 1/60 s, 6.86 mm, the lens name, date 2026-05-29 and note \"Luma engine - Photo\". A 120 x 90 image carried orientation 6.",
             "",
             "| field | promised | read back | survived |",
             "| --- | --- | --- | --- |"

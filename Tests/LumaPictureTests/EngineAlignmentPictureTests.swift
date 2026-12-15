@@ -355,19 +355,30 @@ final class EngineAlignmentPictureTests: XCTestCase {
         let tx = cx - (cosine * cx - sine * cy) + shiftX
         let ty = cy - (sine * cx + cosine * cy) + shiftY
         let contentTransform = CGAffineTransform(a: cosine, b: sine, c: -sine, d: cosine, tx: tx, ty: ty)
-        let target = reference.transformed(by: contentTransform)
+        // Rotation expands the bounding box. Rasterise the moved image in the
+        // reference frame, as a camera frame would be, so both planes have the
+        // same 512 x 384 size.
+        let moved = reference.transformed(by: contentTransform)
+        guard let targetImage = context.createCGImage(moved, from: reference.extent) else {
+            XCTFail("could not rasterise the moved image")
+            return
+        }
+        let target = CIImage(cgImage: targetImage)
         guard let referencePlane = FrameAligner.lumaPlane(from: reference, context: context),
               let targetPlane = FrameAligner.lumaPlane(from: target, context: context) else {
             XCTFail("could not render the luma planes")
             return
         }
         let estimate = FrameAligner.estimateTransform(reference: referencePlane, target: targetPlane)
-        // The rotation expands the image extent slightly; crop it back to the
-        // reference frame before comparing planes pixel for pixel.
+        // Rasterise the warped image into the reference frame before comparing
+        // planes pixel for pixel.
         let alignedImage = FrameAligner.aligned(target, transform: estimate, referenceExtent: reference.extent,
                                                 planeWidth: referencePlane.width, planeHeight: referencePlane.height)
-            .cropped(to: reference.extent)
-        guard let alignedPlane = FrameAligner.lumaPlane(from: alignedImage, context: context) else {
+        guard let alignedCG = context.createCGImage(alignedImage.cropped(to: reference.extent), from: reference.extent) else {
+            XCTFail("could not rasterise the aligned image")
+            return
+        }
+        guard let alignedPlane = FrameAligner.lumaPlane(from: CIImage(cgImage: alignedCG), context: context) else {
             XCTFail("could not render the aligned plane")
             return
         }
