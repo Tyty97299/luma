@@ -1,4 +1,4 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import Combine
 import CoreGraphics
 import Foundation
@@ -670,13 +670,19 @@ final class CameraController: ObservableObject {
             note = nil
         }
 
+        // The roll at the press, from the same gravity sample the level uses.
+        let roll = motionSampler.latest().map {
+            GeometryMath.rollDegrees(gravityX: $0.gravityX, gravityY: $0.gravityY)
+        } ?? 0
+
         return CaptureBundle(frames: frames,
                              referenceIndex: referenceIndex,
                              usedNightStack: mode.merge == .mean,
                              usedHDRStack: mode.merge == .fuse,
                              note: note,
                              mode: mode,
-                             droppedFrames: max(0, capturedCount - frames.count))
+                             droppedFrames: max(0, capturedCount - frames.count),
+                             rollDegrees: roll)
     }
 
     /// Kept for the older call sites: a plan maps to a mode.
