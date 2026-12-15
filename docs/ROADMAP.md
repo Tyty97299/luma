@@ -58,31 +58,102 @@ manual run with `publish = true`.
       upright crop and the plan the engine acts on (`GeometryMath`, 19 tests).
 - [x] Horizon straightening wired end to end: the roll at the press goes into
       the bundle, the engine rotates once after the merge and crops to the
-      upright frame, EXIF stays 1, and the note records the roll (when measuring)
-      and the rotation. "Straighten automatically" is on by default, 0.2 to 8
-      degrees, nothing past 8.
-- [x] Live glass horizon guide: a capsule with two bars that tilt with the phone,
-      a degree reading, a "Level" state inside 0.5 degrees, and one soft haptic
-      when it comes level.
+      upright frame, EXIF stays 1, and the note records the roll and rotation.
+      "Straighten automatically" is on by default, 0.2 to 8 degrees.
+- [x] Live glass horizon guide: a glass capsule with two tilting bars, a degree
+      reading, a "Level" state inside 0.5 degrees, one soft haptic.
+- [x] `CameraController` isolated to the main actor at the root: no
+      `@unchecked`, no `nonisolated(unsafe)`. The five `self` captures in
+      `@Sendable` closures are gone; the session queue closures capture values,
+      not the controller. Zero Swift compiler warnings in CI.
+- [x] Horizon note from one decision (`GeometryMath.straightenDecision`):
+      "already level", "past 8°, left as shot", "not straightened, switch off".
+- [x] `LevelIndicator` takes only the angle; one rule (0.5°) decides "Level".
+- [x] Picture check in CI (`Tests/LumaPictureTests`): the real Metal kernels on
+      synthetic frames, CPU white balance maths, a report file kept as an
+      artifact and published as an annotation.
+
+## What the picture check measured (run 49451141335, Apple Paravirtual device)
+
+Seven real kernels ran on synthetic frames: `luma_tonemap`, `luma_stack`,
+`luma_stack4`, `luma_stack3`, `luma_combine`, `luma_denoise`, `luma_detail`.
+All five checks passed.
+
+- **Flat grey.** Camera-neutral grey at 5200 K (0.1979, 0.1800, 0.1651) through
+  the real white balance gains is (0.18000, 0.18000, 0.18000); residual cast
+  0.000000%. Through the real tone map (Standard look) it reads 0.5190, the
+  value `ColorScience.filmic(0.18)` predicts (0.5190, deviation 0.0000),
+  channel spread 0.00000, nothing clipped.
+- **Merge noise.** Independent Gaussian noise sigma 0.0200 on a 0.25 frame,
+  merged by the engine's own stack path: measured sigma 0.02001 (N=1), 0.01411
+  (N=2), 0.01149 (N=3), 0.00887 (N=5), 0.00809 (N=6), 0.00749 (N=7). Theory
+  sigma/sqrt(N): 0.02000, 0.01414, 0.01155, 0.00894, 0.00816, 0.00756.
+  Measured/theory 0.991 to 1.001. Mean stayed 0.2499 to 0.2500. The 6 and 7
+  frame path (stack4 + stack3 + combine) is as exact as the 5-frame kernel.
+- **Detail.** Checkerboard (4 px cells) high-frequency energy after tone map
+  0.0714; after the real two-pass denoise at ISO 400, strength 0.5: 0.0711,
+  99.6% kept. A blurred copy (Gaussian sigma 2) scores 0.0002: the sharp frame
+  is 331.9 times above the soft one.
+- **Dark ramp** (64 steps, linear 0.000 to 0.020): black end 0.0000 with lift
+  off, 0.0250 with the Standard look, 0.1086 with Natural, 0.0950 with Bright
+  Night. Bright end of the ramp 0.1171, 0.1392, 0.2037, 0.2010. Monotonic in
+  every case; 24 to 29 distinct 8-bit levels over the 64 steps, largest group
+  4 steps; no white clipping. No crush, no posterisation.
+- **High-contrast edge** (0.05 to 0.60): overshoot 0.00% after tone map,
+  0.00% after denoise, 0.00% after detail. Dark 0.2406 and bright 0.8169 at
+  all three stages: the halo guard leaves a clean step untouched.
+
+### What those numbers say to change
+
+1. **Shadow lift lifts pure black.** Standard 0.025 (6/255), Natural 0.1086
+   (28/255; its contrast 0.9 lifts black to 0.05 before the lift adds 0.059),
+   Bright Night 0.095 (24/255). The comment in `luma_tonemap` says "without
+   lifting pure black to grey"; the measurement says it does. Change: multiply
+   the lift by `smoothstep(0.0, 0.02, luma_of(encoded))` so 0 stays 0, then
+   re-run the dark ramp check; the black end should read 0.0000 with the lift on
+   and the 24 to 29 distinct levels should not drop.
+2. **The detail stage adds nothing at a clean edge.** The same dark and bright
+   plateau values (0.2406, 0.8169) before and after `luma_detail` show the halo
+   guard clamps the delta to zero next to a step. Halos are 0%, which is good,
+   but a real edge gets no detail either. Decide: keep the strict guard, or let
+   `haloLimit` 1.6 allow a bounded overshoot (aim for 1% or less) and measure
+   it here.
+3. **The merge is exact; leave it alone.** Every N, including the two-stage
+   6-7 frame path, is within 1% of theory.
+4. **Denoise keeps detail on a hard step** (99.6%) with no overshoot; the next
+   thing to measure is denoise on noise (the same noisy frames through tone map
+   and denoise) to tune `sigmaRange` against a measured noise drop.
+
+### What the picture check cannot say
+
+- Nothing about real captures: `luma_demosaic`, `luma_flat_field`, `luma_fuse`,
+  `luma_lighten`, `luma_skin`, alignment, `applyLook`, horizon rotation, HEIF
+  encode and EXIF were not run. The report names each of them.
+- Nothing about a phone's GPU: the kernels ran on the CI machine's Apple
+  Paravirtual device; a phone may differ in the last bits.
+- Nothing about picture quality on real scenes: the frames are synthetic.
+- White balance is checked as gains maths only; the app applies it with
+  `CIColorMatrix`.
 
 ## Next
 
+- [ ] Change `luma_tonemap` shadow lift so pure black stays black (measured
+      0.025, 0.1086 and 0.095 today), then re-run the dark ramp check.
+- [ ] Decide the halo guard for `luma_detail`: strict zero overshoot at steps
+      (and no detail there), or a small bounded overshoot measured in the bench.
+- [ ] Extend the picture check: noisy frames through tone map and denoise, so
+      `sigmaRange` and the denoise/tone-map order can be chosen by a number.
 - [ ] First measured run on the owner's iPhone with the harness on: engine time
       per stage, peak memory, thermal drift, dropped frames, and whether the
       straightened photo is level.
-- [ ] Decide the next image change from those numbers, not from a guess:
-      candidates are denoise before the tone map (so the shadow lift does not
-      amplify what the denoiser left), a chroma-only pass (colour noise is the
-      ugliest part of low light), and per-frame gyro rotation alignment before a
-      stack (hand rotation blurs a 5-frame mean more than translation does).
-- [ ] Remove the remaining `self` captures in `CameraController`: make the
-      controller main-actor isolated or give the session its own actor.
-- [ ] Drop the redundant `try?` at `LumaEngine.swift:86`.
 - [ ] Tune the per-lens table from the measured numbers.
 - [ ] Decide on dual-camera capture after measuring the thermal cost.
 - [ ] Auto keystone from pitch and focal length, after the horizon is seen on a
       real photo.
 - [ ] Build and publish 1.0.1 when the owner says so.
+- [ ] Note for the next pass: the Sendable root fix (main-actor controller) and
+      the picture check are done; the two remaining CI notices are tooling
+      (Node 20 deprecation, AppIntents metadata) and not from Luma's code.
 
 ## Rules that do not change
 

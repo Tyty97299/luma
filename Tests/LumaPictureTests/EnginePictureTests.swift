@@ -512,6 +512,7 @@ final class EnginePictureTests: XCTestCase {
             return Pixel(repeating: Float(step) / Float(steps - 1) * 0.02)
         }
         var lines: [String] = ["dark ramp: 64 steps from linear 0.000 to 0.020, 256 x 32 pixels, real luma_tonemap"]
+        var blackEnds: [String] = []
         let cases: [(name: String, settings: ToneMapSettings)] = [
             ("shadow lift off (0.00)", ToneMapSettings(shadowLift: 0)),
             ("Standard look (0.25)", ToneMapSettings.standard),
@@ -527,6 +528,7 @@ final class EnginePictureTests: XCTestCase {
             }
             let minimum = levels.min() ?? 0
             let maximum = levels.max() ?? 0
+            blackEnds.append(String(format: "%@ -> %.4f (%.1f/255)", entry.name, minimum, minimum * 255))
             let monotonic = zip(levels, levels.dropFirst()).allSatisfy { $1 >= $0 - 1e-5 }
             let codes = levels.map { Int(($0 * 255).rounded()) }
             let distinct = Set(codes).count
@@ -555,7 +557,7 @@ final class EnginePictureTests: XCTestCase {
             }
         }
         lines.append("")
-        lines.append("reading: no crush and no posterisation at any lift; the black end is lifted, not crushed. With the Standard look pure black reads 0.025 (6/255), Natural 0.060 (15/255), Bright Night 0.095 (24/255), while the shader comment says pure black is not lifted. That gap is the one change these numbers ask for.")
+        lines.append("reading: no crush and no posterisation at any lift; the black end is lifted, not crushed. Pure black lands at: " + blackEnds.joined(separator: "; ") + ". The shader comment says pure black is not lifted; the measured numbers say it is, so that is the change this check asks for.")
         PictureReport.section("Dark frame and shadow lift", lines.joined(separator: "\n"))
     }
 

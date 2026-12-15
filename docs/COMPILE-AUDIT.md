@@ -1,10 +1,11 @@
-# Compile audit — v1.0.x, pass 4
+# Compile audit — v1.0.x, pass 5
 
-**The app compiles and the maths tests pass in CI.** Run 49445219725 (commit
-`98f3d97`, `macos-26`, Xcode 26.6, iOS SDK 26.5) built the app with the horizon
-straightening, the glass level guide and `@preconcurrency import AVFoundation`
-in place, compiled the Metal into `default.metallib`, packed the unsigned IPA,
-and passed all 61 XCTest cases. No release or tag was created.
+**The app compiles, the maths tests pass and the picture check runs in CI with
+zero Swift compiler warnings.** Run 49451141335 (commit `8ec944c`, `macos-26`,
+Xcode 26.6, iOS SDK 26.5) built the app with a main-actor `CameraController`,
+packed the unsigned IPA, and passed 67 maths tests, 3 CPU picture tests and 5
+kernel picture tests on the runner's Apple Paravirtual Metal device. No release
+or tag was created.
 
 ## CI results
 
@@ -16,113 +17,117 @@ and passed all 61 XCTest cases. No release or tag was created.
 | 49442421524 | 20dbdd6 | push to main | success | 55 tests; GeometryMath in the app |
 | 49443928324 | 5926857 | push to main | success | audit docs only |
 | 49445219725 | 98f3d97 | push to main | success | 61 tests; straighten path, level guide, preconcurrency |
+| 49446422854 | ca7900b | push to main | success | docs only; final commit of pass 4 |
+| 49450368019 | 06e5349 | push to main | success | 75 tests with the picture target; zero compiler warnings |
+| 49451141335 | 8ec944c | push to main | success | picture report published as an annotation |
 
-### The one real CI error
+## Warnings, as run 49451141335 reports them
 
-- Error: every run before `02aa01e` failed with **zero jobs**. The API said
-  `Workflow does not have 'workflow_dispatch' trigger`; the run page showed no
-  job at all.
-- Cause: `.github/workflows/build-ipa.yml` had
-  `run: echo "Dry run: the IPA is an artifact only. ..."`. A plain YAML scalar
-  cannot contain `: `, so the file did not parse. `actionlint` reported
-  `could not parse as YAML: mapping values are not allowed in this context`.
-- Change: the step uses a block scalar (`run: |`). The workflow runs on pushes
-  to main, publishes only on a `v*` tag or `publish = true`, runs `swift test`
-  without `--parallel`, fails if no test case ran, and emits warnings as
-  annotations.
+The xcodebuild log has **no Swift compiler warnings**. Annotations: 4.
 
-### What CI proved
+- **Gone:** the six AVFoundation capture warnings (pass 4, with
+  `@preconcurrency import AVFoundation`), the five `capture of 'self' with
+  non-Sendable type 'CameraController'` warnings, and the redundant `try?` on
+  `makeDefaultLibrary()` in `LumaEngine.swift`.
+- **How the `self` captures were fixed (root, no `@unchecked`, no
+  `nonisolated(unsafe)`):** `CameraController` is now `@MainActor`. Its
+  published state, poll timer and focus flags are UI state. The session-queue
+  closures no longer capture `self`: they receive the session, outputs and
+  input they need, and the static helpers they call are `nonisolated`. The
+  `DispatchQueue.main.async` and `MainActor.run` hops around `self` are direct
+  writes. The capture delegate completion hops with `Task { @MainActor in }` and
+  `FramePayload` is Sendable (its unused `metadata` field is gone). The preview
+  analyzer holds `MotionSampler` and `PreviewRingBuffer` directly and never
+  touches the controller; the histogram and overlay callbacks use
+  `MainActor.assumeIsolated`, because `HistogramAnalyzer` documents both on the
+  main thread. Polling uses the same call for the same reason.
+- **Not ours (tool notices, documented):** `Node.js 20 is deprecated` for
+  `actions/checkout@v4` and `actions/upload-artifact@v4`; and
+  `appintentsmetadataprocessor: Metadata extraction skipped. No
+  AppIntents.framework dependency found.` Luma has no AppIntents.
 
-- `swiftc` accepts every Swift file in the app target against the iOS 26.5 SDK
-  with an iOS 18 deployment target.
-- The Metal compiler accepts `Shaders.metal`; `default.metallib` is in the bundle.
-- All 61 XCTest cases pass on macOS 26 (arm64) and on Linux Swift 6.0.3.
-- `Info.plist` carries the camera and photo library strings; the IPA is built.
+## The picture check (`Tests/LumaPictureTests`)
 
-### Warnings, as the annotations report them (run 49445219725)
-
-Gone: the six warnings about capturing `session`, `input`, `photoOutput` and
-`videoOutput` in `sessionQueue.async` closures. They were AVFoundation types,
-which the module does not annotate for Swift concurrency;
-`@preconcurrency import AVFoundation` is the compiler's own remedy. The serial
-queue still owns every access.
-
-Still there (warnings, not errors, under Swift 5 with minimal concurrency):
-
-- `CameraController.swift` lines 234, 290, 563, 732, 759: capture of `self` with
-  non-Sendable type `CameraController` in a `@Sendable` closure. `@preconcurrency`
-  cannot fix these: `CameraController` is our own class. The root fix is to make
-  it main-actor isolated or give the session its own actor, which changes how
-  every `@Published` value is updated from the queues. Next pass.
-- `LumaEngine.swift:86`: `no calls to throwing functions occur within 'try'`.
-  `makeDefaultLibrary()` does not throw; the `try?` is redundant. One-line fix,
-  next pass.
-- `actions/checkout@v4` and `actions/upload-artifact@v4` target Node.js 20 and
-  are forced onto Node.js 24. A deprecation notice.
-- `appintentsmetadataprocessor`: no AppIntents dependency. Expected.
+- `PictureCpuTests` (3 tests, Foundation only, runs on Linux too): white balance
+  gains bring a camera-neutral grey back to neutral at 3200, 5200 and 6500 K
+  with 0% residual cast; device clamp never exceeds `maxGain` or drops below 1;
+  `ColorScience.filmic` holds five known values; the synthetic-frame tools
+  (RNG, blur, statistics) behave.
+- `EnginePictureTests` (5 tests, Metal): `Luma/Engine/Shaders.metal` is compiled
+  at run time with `makeLibrary(source:)` — no offline Metal toolchain needed —
+  and the real kernels run on synthetic RGBA16Float textures: flat grey, merge
+  noise for 1/2/3/5/6/7 frames, checkerboard detail through denoise and tone
+  map, a 64-step dark ramp at four shadow-lift settings, and a high-contrast
+  edge through tone map, denoise and detail. Without a Metal device the tests
+  skip cleanly and the report says so.
+- The report is written to `picture-report.md` (env `LUMA_PICTURE_REPORT`),
+  uploaded as the `picture-report` artifact, printed into the job summary and
+  published as one notice annotation, so the numbers are readable from the
+  checks API without signing in.
+- CI's test guard now accepts skipped cases (`with N tests skipped and 0
+  failures`) while still failing a run with zero test cases.
+- Stages NOT exercised, named in the report: `luma_demosaic`, `luma_flat_field`,
+  `luma_fuse`, `luma_lighten`, `luma_skin`, `applyLook`, horizon rotation,
+  alignment, HEIF encode, EXIF.
+- Measured numbers and what they ask to change: `docs/ROADMAP.md`, section
+  "What the picture check measured".
 
 ## What CI still cannot verify
 
 - Runtime behaviour on a phone: camera formats, DNG layouts, the colour of a
-  real iPhone DNG, thermal thresholds, memory pressure, and kernel speed.
-- Metal pipeline creation at runtime. The shaders compile, but
-  `makeComputePipelineState` has never run.
+  real iPhone DNG, thermal thresholds, memory pressure, kernel speed on an A
+  series GPU.
+- `makeComputePipelineState` inside the app (`LumaEngine.shared`); the bench
+  builds its own pipeline states from the same shader source.
 - The visual result of any stage, including whether the straightened photo is
   level: the angle convention and the crop are tested, the sign in the image is
   not yet seen on a photo.
 - Swift 6 language mode. The project uses Swift 5 with minimal strict
-  concurrency.
+  concurrency; the main-actor controller is valid in Swift 6 too, but has not
+  been compiled in that mode.
 
-## Horizon straightening, as built
+## Fixed this pass
 
-- Capture records the gravity roll in `CaptureBundle.rollDegrees`, from the same
-  `motionSampler.latest()` sample the level uses.
-- `GeometryMath.straightenPlan` decides: nil when switched off, level within
-  0.2 degrees, or tilted past 8 degrees; otherwise the rotation (`-roll`) and the
-  upright crop.
-- The engine rotates once, after the merge and before the white balance and tone
-  map, then crops. Two deliberate departures from the first sketch, both for
-  correctness: the flat field stays in sensor space (its map is sensor-oriented,
-  so rotating before it would apply the gain map to the wrong pixels), and the
-  rotation runs on the merged frame rather than on every frame (one resample
-  instead of five to seven, which is less soft). The frames are already upright,
-  so nothing is rotated twice, and `kCGImagePropertyOrientation` stays 1.
-- A level frame never enters the branch: its pipeline is byte-for-byte the old
-  one.
-- The note gets `straightened X.X°` whenever a rotation is applied, and
-  `roll X.X°` plus `not straightened` when a straighten was possible or refused
-  and measuring is on.
-- "Straighten automatically" is on by default (tested range 0.2 to 8 degrees).
+- `CameraController`: `@MainActor` isolation at the root (see above).
+- `PhotoCaptureDelegate.FramePayload`: `Sendable`, unused `metadata` removed.
+- `GeometryMath.straightenDecision`: one decision for the plan and the note;
+  the note now reads "already level", "past 8°, left as shot" or "not
+  straightened, switch off" instead of a bare "not straightened".
+- `LumaEngine.swift:86`: `try?` removed from `makeDefaultLibrary()`.
+- `LevelIndicator(angle:)`: the redundant `isLevel` parameter is gone; one rule
+  (0.5°) decides "Level". `CameraView` passes only the roll.
+- Audit table: run 49446422854 added.
 
 ## Files changed this pass
 
-- `Luma/Engine/GeometryMath.swift` — added `StraightenPlan` and `straightenPlan`.
-- `Luma/Engine/LumaEngine.swift` — `Request.straightenHorizon`; the straighten
-  stage after the merge; note text.
-- `Luma/Model/Shot.swift` — `CaptureBundle.rollDegrees`.
-- `Luma/Camera/CameraController.swift` — roll at the press; `@preconcurrency
-  import AVFoundation`.
-- `Luma/Model/LumaSettings.swift` — `straightenHorizon`, default true.
-- `Luma/Views/SettingsView.swift` — the toggle and its caption.
-- `Luma/Core/ShotPipeline.swift` — passes the switch.
-- `Luma/Camera/CameraPreview.swift` — the glass `LevelIndicator`.
-- `Luma/Core/Haptics.swift` — `level()`.
-- `Luma/Camera/LevelModel.swift` — uses `GeometryMath.rollDegrees`.
-- `Tests/LumaMathTests/GeometryMathTests.swift` — six plan tests (19 in the file).
+- `Luma/Camera/CameraController.swift`, `Luma/Camera/PhotoCapture.swift`.
+- `Luma/Engine/GeometryMath.swift`, `Luma/Engine/LumaEngine.swift`.
+- `Luma/Camera/CameraPreview.swift`, `Luma/Views/CameraView.swift`.
+- `Tests/LumaMathTests/StraightenDecisionTests.swift`.
+- `Tests/LumaPictureTests/PictureReport.swift`, `PictureHelpers.swift`,
+  `EnginePictureTests.swift`.
+- `Package.swift`, `.github/workflows/build-ipa.yml`.
+- `docs/ROADMAP.md`, `docs/COMPILE-AUDIT.md`.
 
-## Still open (warnings and limits)
+## Still open (limits, not compile errors)
 
-- `Task.detached` captures `LumaEngine.Request` and returns `DevelopedPhoto` with
-  a `CGImage`. A Swift 6 error; a warning today.
-- `LumaEngine.shared` is a non-Sendable singleton touched from a detached task.
+- `ShotPipeline` runs the engine in `Task.detached` with `LumaEngine.Request`
+  and `OriginalPhoto`-style reference types; valid under Swift 5 minimal
+  checking, would need `Sendable` work for Swift 6 language mode.
+- `LumaEngine.shared` is a non-Sendable singleton touched from that detached
+  task.
 - The denoise pass allocates one full-size texture per direction.
 - Memory is sampled per stage, not continuously.
-- Straightening resamples the merged frame once (bilinear through CoreImage),
-  so a tilted photo is very slightly softer than a level one.
+- Straightening resamples the merged frame once (CoreImage), so a tilted photo
+  is very slightly softer than a level one.
+- Shadow lift lifts pure black (measured 0.025 / 0.1086 / 0.095); change queued
+  in the roadmap.
+- The detail halo guard zeroes the delta at a clean step; decision queued.
 
 ## Checks that ran
 
-- CI run 49445219725: 61 tests, Release build, metallib, IPA.
-- Linux Swift 6.0.3: `swift test` — 61 cases, 0 failures.
-- `python3 Tools/tiling_check.py`: all peaks under 512 MB.
-- 13 kernels, 13 pipeline names, no missing name.
+- CI run 49451141335: 67 + 3 + 5 tests, Release build, metallib, IPA, picture
+  report artifact and annotation.
+- Linux Swift 6.0.3: `swift test` — 67 maths tests and 3 CPU picture tests, 0
+  failures; the Metal tests do not exist on Linux and are listed as not run.
+- `python3 Tools/tiling_check.py`: not re-run this pass (no tile change).
