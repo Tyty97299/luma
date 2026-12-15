@@ -366,12 +366,20 @@ kernel void luma_tonemap(texture2d<float, access::read> src [[texture(0)]],
     float3 mapped = (x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f);
     mapped = clamp(mapped, 0.0f, 1.0f);
 
-    float3 encoded = pow(mapped, float3(1.0f / 2.2f));
-    encoded = clamp((encoded - 0.5f) * contrast + 0.5f, 0.0f, 1.0f);
+    float3 base = pow(mapped, float3(1.0f / 2.2f));
+    float baseLuma = luma_of(base);
+    // A contrast below 1 pivots at mid grey and lifts black to a grey pedestal
+    // (0.05 at contrast 0.9). The black foot takes that pedestal off near black,
+    // so pure black stays pure black.
+    float foot = smoothstep(0.0f, 0.02f, baseLuma);
+    float pedestal = max(0.5f * (1.0f - contrast), 0.0f) * (1.0f - foot);
+    float3 encoded = clamp((base - 0.5f) * contrast + 0.5f - pedestal, 0.0f, 1.0f);
 
-    // Lift the shadows without lifting pure black to grey.
-    float mask = 1.0f - smoothstep(0.0f, 0.55f, luma_of(encoded));
-    encoded = clamp(encoded + shadowLift * 0.10f * mask, 0.0f, 1.0f);
+    // Lift the shadows without lifting pure black to grey: the lift starts after
+    // the black foot, so 0 stays 0. Pass 5 measured 6/255, 28/255 and 24/255 on
+    // pure black when the foot was missing.
+    float liftMask = (1.0f - smoothstep(0.0f, 0.55f, luma_of(encoded))) * smoothstep(0.0f, 0.02f, luma_of(encoded));
+    encoded = clamp(encoded + shadowLift * 0.10f * liftMask, 0.0f, 1.0f);
 
     // Region curves: sky keeps its blue, foliage keeps its green, skin stays skin.
     float luma = luma_of(encoded);
@@ -421,6 +429,7 @@ kernel void luma_detail(texture2d<float, access::read> base [[texture(0)]],
                         constant float &micro [[buffer(1)]],
                         constant float &edgeThreshold [[buffer(2)]],
                         constant float &haloLimit [[buffer(3)]],
+                        constant float &overshoot [[buffer(4)]],
                         uint2 gid [[thread_position_in_grid]])
 {
     const uint width = base.get_width();
@@ -442,10 +451,15 @@ kernel void luma_detail(texture2d<float, access::read> base [[texture(0)]],
 
     float3 delta = fine * amount * mask + coarse * micro * mask;
 
-    // Do not push a pixel outside the local tonal range: that is what halos are.
+    // Do not push a pixel far outside the local tonal range: that is what halos
+    // are. At a hard step the pixel is its own extreme, so without a budget the
+    // clamp is zero and all detail there is thrown away. overshoot is that
+    // budget, a fraction of the local range: a bounded edge gain (about 1% of
+    // the step at 2%) with no visible halo.
     float3 low = min(colour, min(blurFine.read(gid).rgb, blurCoarse.read(gid).rgb));
     float3 high = max(colour, max(blurFine.read(gid).rgb, blurCoarse.read(gid).rgb));
-    float3 guarded = clamp(delta, (low - colour) * haloLimit, (high - colour) * haloLimit);
+    float3 slack = (high - low) * overshoot;
+    float3 guarded = clamp(delta, (low - colour) * haloLimit - slack, (high - colour) * haloLimit + slack);
     float3 result = clamp(colour + guarded, 0.0f, 1.0f);
 
     dst.write(float4(result, 1.0f), gid);
