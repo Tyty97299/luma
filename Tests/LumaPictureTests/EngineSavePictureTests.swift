@@ -197,7 +197,9 @@ final class EngineSavePictureTests: XCTestCase {
         // DNG: measure only if this ImageIO can write one.
         let dngURL = tmp.appendingPathComponent("test.dng")
         var dngText: String
-        if let destination = CGImageDestinationCreateWithURL(dngURL as CFURL, "com.adobe.raw-image" as CFString, 1, nil) {
+        let writableTypes = (CGImageDestinationCopyTypeIdentifiers() as? [String]) ?? []
+        if writableTypes.contains("com.adobe.raw-image"),
+           let destination = CGImageDestinationCreateWithURL(dngURL as CFURL, "com.adobe.raw-image" as CFString, 1, nil) {
             let props: [CFString: Any] = [kCGImagePropertyOrientation: 1,
                                           kCGImagePropertyColorModel: "RGB",
                                           kCGImagePropertyProfileName: "Display P3",
@@ -218,7 +220,7 @@ final class EngineSavePictureTests: XCTestCase {
                 dngText = "ImageIO created a DNG destination but could not finalize it; no DNG round-trip measured."
             }
         } else {
-            dngText = "ImageIO returned no DNG destination (UTType.dng is not writable); the workspace has no DNG writer, so no DNG round-trip is measured."
+            dngText = "ImageIO writable types do not include DNG (com.adobe.raw-image); the workspace has no DNG writer, so no DNG round-trip is measured."
         }
 
         let report = ([
