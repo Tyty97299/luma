@@ -1,4 +1,4 @@
-# Compile audit — v1.0.1, pass 9
+# Compile audit — v1.0.0, pass 9
 
 **The app compiles with zero Swift compiler warnings under complete concurrency
 checking, the maths tests pass, the real kernels run in CI, and the picture
@@ -6,8 +6,8 @@ check passes its guards.** Pass 9 code run **49504261250** (commit `3f2c5a7`,
 macOS 26, Xcode 26.6) completed `success`: all test cases passed, every picture
 guard passed, the unsigned iOS app built, the IPA artifact was uploaded, and the
 workflow reported **0 Luma compiler warnings** (1 tooling warning line,
-AppIntents metadata, not from Luma code). Version is 1.0.1. No tag and no
-release were created.
+AppIntents metadata, not from Luma code). Version is 1.0.0 (`MARKETING_VERSION = 1.0.0`). No tag and
+no release were created.
 
 ## 1. Orientation, end to end
 
@@ -52,9 +52,10 @@ lines including 1 AppIntents tooling warning), measured on run 49501472715
 (commit `acfbaa6`).
 
 **Warning count after:** **0 Luma compiler warnings** (1 tooling warning line
-in run 49504261250; 0 xcodebuild warning lines in the follow-up run). No
-`@unchecked Sendable` and no `nonisolated(unsafe)` are used anywhere. No
-warning is left undocumented because none remains.
+in run 49504261250; 1 tooling warning line in run 49514042095; 0 xcodebuild
+warning lines in run 49508009845). No `@unchecked Sendable` and no
+`nonisolated(unsafe)` are used anywhere. No warning is left undocumented
+because none remains.
 
 Root fixes:
 
@@ -71,6 +72,12 @@ Root fixes:
   `Sendable` state; `HistogramAnalyzer` callbacks are `@MainActor @Sendable`
   and do not capture `self`.
 - `PhotoLook` look cubes use an allocated lock and no static mutable state.
+- Processed-frame fallback: the capture connection already turns processed HEIC
+  frames upright. `ShotPipeline.engineBundle(from:)` now passes those frames to
+  the engine in the zero-rotation base frame and shifts the recorded roll so
+  only the residual straightening remains. Without this, a non-RAW device would
+  rotate portrait, landscape-left and upside-down HEIC frames a second time.
+  RAW frames stay sensor-native and unchanged.
 
 ## 3. Ten-bit HEIF round-trip through the engine output path
 
@@ -101,7 +108,7 @@ physical device.
 
 **Shipped photo item: inspect detail in Gallery.** A saved photo can be pinched
 or double-tapped to zoom (1x to 6x); while zoomed, drag now pans the photo inside
-the card, clamped to `180 * (scale - 1)` points so it cannot be lost, and
+the card, clamped to `80 * (scale - 1)` points so it cannot be lost, and
 zooming back out or double-tapping resets the pan. Before this, zooming only
 scaled around the centre and the corners could not be brought into view. This
 is a UI change: it compiled with zero warnings, but the pan gesture was not
@@ -136,6 +143,15 @@ is made for the rejected change.
 - The Gallery pan gesture was only compiled, not viewed in a simulator or on a
   phone; the colour-gradient demosaic improvement was rejected by the bench
   and reverted (fringing stays 3.107% on the synthetic edge).
+- The processed-HEIC fallback fix is reasoned from the capture connection and
+  orientation maths; it was compiled but not run on a non-RAW device. The
+  orientation bench exercises `OrientationMath`, the Metal kernels and
+  `PhotoEncoder` directly, not a full `LumaEngine.develop` call; a LumaEngine
+  wiring regression would rely on the compiler and the capture code, not on
+  that bench.
+- These pass 9 docs are a concise rewrite; the detailed pass 1-8 tables that
+  were in the older `ROADMAP.md` and `COMPILE-AUDIT.md` were removed in this
+  pass and are not reproduced here.
 - Real bracket alignment with rolling shutter, motion blur, parallax and lens
   distortion; a real 48 MP texture; shifts beyond 12 px and rotations above 1°;
   DNG round-trip (ImageIO has no DNG writer); auto keystone; dual-camera
@@ -145,6 +161,7 @@ is made for the rejected change.
 
 ## 6. Final green run
 
-**Final code run: 49511766159** (commit `72b1d6d`, workflow `success`, 0 failures): tests passed including the 16-case orientation bench, the 10-bit HEIF round-trip, and the demosaic guards; the unsigned iOS app built, the IPA artifact uploaded, and the compiler warning count stayed at one tooling warning (AppIntents metadata) with **0 Luma warnings**. The warning count step in the preceding run 49510267280 reported 1 tooling warning line; run 49504261250 reported 1 tooling warning line; run 49508009845 reported 0 lines. No source warning remains.
+**Final code run: 49514042095** (commit `2760546`, workflow `success`): all tests passed including the 16-case orientation bench, the 10-bit HEIF round-trip and the demosaic guards; the unsigned iOS app built and the IPA artifact was uploaded. The compiler warning count is **0 Luma warnings**; the only remaining warning line is the AppIntents metadata tooling notice. Earlier pass 9 code run 49511766159 (commit `72b1d6d`) was also green; 49504261250 exposed the full baseline-to-zero concurrency fix.
 
-**Commits in pass 9:** `3f2c5a7` (ShotLibrary/CompareView), `05c43cc` then `2b83ff3` then `433c6dd` (demosaic experiments), `ae9aebb` (revert to original demosaic), `72b1d6d` (Gallery pan), plus this docs commit.
+**Commits in pass 9:** `3f2c5a7` (ShotLibrary/CompareView), `05c43cc` then `2b83ff3` then `433c6dd` (demosaic experiments), `ae9aebb` (revert to original demosaic), `72b1d6d` then `2760546` (Gallery pan
+and clamp), `3b3d0e4` (processed-frame orientation fix), plus this docs commit.

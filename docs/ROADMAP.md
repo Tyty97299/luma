@@ -28,18 +28,20 @@ manual run with `publish = true`.
 - [x] Frame alignment bench and rewritten aligner (shift, rotation, 48 MP),
       gyro reference rule, ImageIO HEIF save round-trip (orientation 1 and 6,
       EXIF and software name), CI crash masking fixed.
-- [x] Pass 9 (run 49504261250, commit `3f2c5a7`): all four interface
+- [x] Pass 9 (code run 49504261250, commit `3f2c5a7`; follow-ups in `3b3d0e4`
+      and `2760546`, final green run 49514042095): all four interface
       orientations through capture record -> engine single rotation with
       straightening -> upright RGB10 pixels -> HEIF orientation 1; 16/16
-      orientation cases pass. Complete concurrency checking on the whole app
-      target: 42 Luma warnings before, 0 after, no `@unchecked` and no
+      orientation cases pass. Processed HEIC fallback frames are no longer
+      rotated a second time by the engine. Complete concurrency checking on the
+      whole app target: 42 Luma warnings before, 0 after, no `@unchecked` and no
       `nonisolated(unsafe)`. Engine output path is RGB10 Display P3 and its
       10-bit HEIF round-trip keeps 10 bits per component, Display P3, and the
       grey steps and values within bound.
 - [x] Next photo item in pass 9: inspect detail in Gallery. Zoomed photos now
-      pan by drag inside the card (clamped to the zoomed bounds) and reset on
-      double tap or zoom out, so corners can be checked at full resolution.
-      Compiled clean; not yet viewed on a simulator or phone.
+      pan by drag inside the card (clamped to `80 * (scale - 1)` points) and
+      reset on double tap or zoom out, so corners can be checked at full
+      resolution. Compiled clean; not yet viewed on a simulator or phone.
 - [ ] Colour-gradient demosaic improvement: tried in pass 9, rejected by the
       bench (evaluated variant passed guards but worsened edge fringing
       from 3.107% to 3.255%), reverted in `ae9aebb`. Only retry with a design
@@ -56,6 +58,9 @@ manual run with `publish = true`.
 - [ ] Decide on dual-camera capture after measuring the thermal cost.
 - [ ] Auto keystone from pitch and focal length, after the horizon is seen on a
       real photo.
+- [ ] Make the orientation and 10-bit benches call `LumaEngine.develop` end to
+      end on synthetic capture files, and test the processed-HEIC fallback on a
+      non-RAW device.
 - [ ] Remaining bench gaps only when real-photo numbers ask: a real DNG and a
       real bracket through the bench; a real 48 MP texture; a >3-frame fuse path
       only if capture ever produces more than three exposures.
