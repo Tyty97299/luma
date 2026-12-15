@@ -4,9 +4,11 @@
 `02aa01e`, `macos-26`, Xcode 26.6, iOS SDK 26.5) built the app for a generic iOS
 device, compiled the Metal kernels into `default.metallib`, packed the unsigned
 IPA and uploaded it. The same run passed all 42 XCTest cases. Run 49441052154
-repeated it on a push to main with the stricter test guard. The static audit
-below is kept because it records what was checked by reading, and what the
-compiler later confirmed or contradicted.
+repeated it on a push to main with the stricter test guard, and run 49442421524
+(commit `20dbdd6`) compiled the same tree with `GeometryMath.swift` in the app
+target and passed 55 tests. The static audit below is kept because it records
+what was checked by reading, and what the compiler later confirmed or
+contradicted.
 
 ## CI results
 
@@ -14,7 +16,8 @@ compiler later confirmed or contradicted.
 | --- | --- | --- | --- | --- |
 | 49439147868 | 02aa01e | dispatch | success | first real compile; 42 tests; IPA artifact |
 | 49441052154 | 904781a | push to main | success | tests guarded against zero cases |
-| 49442089901 | 9419768 | push to main | see the run | 55 tests; geometry maths |
+| 49442089901 | 9419768 | push to main | cancelled | superseded by the next push (concurrency group) |
+| 49442421524 | 20dbdd6 | push to main | success | 55 tests; geometry maths in the app target |
 
 ### The one real CI error
 
@@ -43,6 +46,21 @@ compiler later confirmed or contradicted.
   Swift 6.0.3.
 - `Info.plist` in the built bundle carries the camera and photo library strings.
 - The unsigned IPA is produced and larger than 100 kB.
+
+### Compiler warnings (read from the annotations)
+
+These are warnings, not errors. The project is on Swift 5 with minimal strict
+concurrency, so they do not fail the build.
+
+- `CameraController.swift` lines 188, 211, 213, 217, 224, 234, 289, 290: capture
+  of `self`, `session`, `input`, `photoOutput` and `videoOutput` with non-Sendable
+  types in a `@Sendable` closure. The closures are the `sessionQueue.async`
+  blocks that configure the session; they run on one serial queue, so the
+  capture is safe in practice. The compiler's own suggestion is
+  `@preconcurrency import AVFoundation`; that is the next fix, not this pass.
+- `actions/checkout@v4` and `actions/upload-artifact@v4` target Node.js 20 and
+  are forced onto Node.js 24. A deprecation notice, not a failure.
+- `appintentsmetadataprocessor`: no AppIntents dependency. Expected.
 
 ## What CI still cannot verify
 
@@ -224,6 +242,7 @@ compiler later confirmed or contradicted.
   `generic/platform=iOS` with Xcode 26.6 and the iOS 26.5 SDK, `default.metallib`
   in the bundle, IPA packed and uploaded.
 - CI run 49441052154: the same, on a push to main, with the zero-test guard.
+- CI run 49442421524: the same tree plus `GeometryMath.swift`; 55 tests.
 - Linux Swift 6.0.3: `swift test` — 55 cases, 0 failures (42 before the geometry
   tests, 55 after).
 - `python3 Tools/tiling_check.py`: 12 MP x 5 = 64.0 MB, 12 MP x 7 = 80.0 MB,
