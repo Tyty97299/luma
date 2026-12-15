@@ -52,7 +52,7 @@ extension EnginePictureTests {
     }
 
     /// `luma_demosaic` on a linear scene, with identity white balance and
-    /// colour matrix, black 0, white 65535 and no bias map.
+    /// colour matrix, black 0, white 65535, no bias map and PhotoTuning.demosaic().
     func demosaic(_ scene: Plane, device: MTLDevice) throws -> Plane {
         let raw = makeRawTexture(scene, device: device)
         let output = makeTexture(Plane.flat(width: scene.width, height: scene.height, .zero), device: device)
@@ -73,57 +73,75 @@ extension EnginePictureTests {
             encoder.setBytes(&wb, length: MemoryLayout<SIMD3<Float>>.size, index: 3)
             encoder.setBytes(&biasStrength, length: MemoryLayout<Float>.size, index: 4)
             encoder.setBytes(&matrix, length: MemoryLayout<simd_float3x3>.size, index: 5)
-            var tune = SIMD4<Float>(1, 1, 1, 0)
+            let settings = PhotoTuning.demosaic()
+            var tune = SIMD4<Float>(settings.greenGradient, settings.edgeDirected, settings.clampGreen, 0)
             encoder.setBytes(&tune, length: MemoryLayout<SIMD4<Float>>.size, index: 6)
         }
         return readTexture(output)
     }
 
-    /// Today's `luma_fuse` call, exactly as LumaEngine makes it: three frames,
-    /// Mertens weights with fixed powers, no exposure gains.
-    func fuseKernel(_ frames: [Plane], device: MTLDevice) throws -> Plane {
+    /// `luma_fuse` with the engine's real arguments: three bracket frames,
+    /// PhotoTuning.bracket() validity weights, and per-frame gains that put
+    /// each frame in the base frame's exposure units.
+    func fuseKernel(_ frames: [Plane], gains: [Float], device: MTLDevice) throws -> Plane {
         let width = frames[0].width
         let height = frames[0].height
         let textures = frames.prefix(3).map { makeTexture($0, device: device) }
         let output = makeTexture(Plane.flat(width: width, height: height, .zero), device: device)
-        var contrastPower: Float = 1.4
-        var saturationPower: Float = 1.1
-        var exposurePower: Float = 2.6
+        let bracket = PhotoTuning.bracket()
+        var shadowHigh = bracket.shadowHigh
+        var shadowPower = bracket.shadowPower
+        var highlightLow = bracket.highlightLow
+        var highlightHigh = bracket.highlightHigh
         var offset = SIMD2<Int32>(0, 0)
+        var frameGains = SIMD3<Float>(gains.count > 0 ? gains[0] : 1,
+                                      gains.count > 1 ? gains[1] : 1,
+                                      gains.count > 2 ? gains[2] : 1)
         try run("luma_fuse", width: width, height: height) { encoder in
             encoder.setTexture(textures[0], index: 0)
             encoder.setTexture(textures[1], index: 1)
             encoder.setTexture(textures[2], index: 2)
             encoder.setTexture(output, index: 3)
-            encoder.setBytes(&contrastPower, length: MemoryLayout<Float>.size, index: 0)
-            encoder.setBytes(&saturationPower, length: MemoryLayout<Float>.size, index: 1)
-            encoder.setBytes(&exposurePower, length: MemoryLayout<Float>.size, index: 2)
-            encoder.setBytes(&offset, length: MemoryLayout<SIMD2<Int32>>.size, index: 3)
+            encoder.setBytes(&shadowHigh, length: MemoryLayout<Float>.size, index: 0)
+            encoder.setBytes(&shadowPower, length: MemoryLayout<Float>.size, index: 1)
+            encoder.setBytes(&highlightLow, length: MemoryLayout<Float>.size, index: 2)
+            encoder.setBytes(&highlightHigh, length: MemoryLayout<Float>.size, index: 3)
+            encoder.setBytes(&offset, length: MemoryLayout<SIMD2<Int32>>.size, index: 4)
+            encoder.setBytes(&frameGains, length: MemoryLayout<SIMD3<Float>>.size, index: 5)
         }
         return readTexture(output)
     }
 
-    /// Today's `luma_lighten` loop, exactly as LumaEngine runs it: pairwise
-    /// maximum of the raw frames, no exposure gains.
-    func lightenKernel(_ frames: [Plane], device: MTLDevice) throws -> Plane {
+    /// `luma_lighten` with the engine's real arguments: up to seven frames in
+    /// one pass, exposure gains, and PhotoTuning.bracket().highlightHigh.
+    /// Unused texture slots are padded with inputs[0], as LumaEngine does.
+    func lightenKernel(_ frames: [Plane], gains: [Float], device: MTLDevice) throws -> Plane {
         let width = frames[0].width
         let height = frames[0].height
-        let inputs = frames.map { makeTexture($0, device: device) }
-        var accumulator = inputs[0]
-        if inputs.count > 1 {
-            for index in 1..<inputs.count {
-                let next = makeTexture(Plane.flat(width: width, height: height, .zero), device: device)
-                var zero = SIMD2<Int32>(0, 0)
-                try run("luma_lighten", width: width, height: height) { encoder in
-                    encoder.setTexture(accumulator, index: 0)
-                    encoder.setTexture(inputs[index], index: 1)
-                    encoder.setTexture(next, index: 2)
-                    encoder.setBytes(&zero, length: MemoryLayout<SIMD2<Int32>>.size, index: 0)
-                }
-                accumulator = next
-            }
+        let inputs = frames.prefix(7).map { makeTexture($0, device: device) }
+        let output = makeTexture(Plane.flat(width: width, height: height, .zero), device: device)
+        var count = Int32(inputs.count)
+        var offset = SIMD2<Int32>(0, 0)
+        var highlightHigh = PhotoTuning.bracket().highlightHigh
+        var padded = [Float](repeating: 1, count: 7)
+        for index in 0..<inputs.count {
+            padded[index] = index < gains.count ? gains[index] : 1
         }
-        return readTexture(accumulator)
+        try run("luma_lighten", width: width, height: height) { encoder in
+            for index in 0..<7 {
+                encoder.setTexture(index < inputs.count ? inputs[index] : inputs[0], index: index)
+            }
+            encoder.setTexture(output, index: 7)
+            encoder.setBytes(&count, length: MemoryLayout<Int32>.size, index: 0)
+            encoder.setBytes(&offset, length: MemoryLayout<SIMD2<Int32>>.size, index: 1)
+            padded.withUnsafeBytes { bytes in
+                if let base = bytes.baseAddress {
+                    encoder.setBytes(base, length: 7 * MemoryLayout<Float>.size, index: 2)
+                }
+            }
+            encoder.setBytes(&highlightHigh, length: MemoryLayout<Float>.size, index: 3)
+        }
+        return readTexture(output)
     }
 
 #if canImport(CoreImage)
