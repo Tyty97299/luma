@@ -29,25 +29,39 @@ manual run with `publish = true`.
       gyro reference rule, ImageIO HEIF save round-trip (orientation 1 and 6,
       EXIF and software name), CI crash masking fixed.
 - [x] Pass 9 (code run 49504261250, commit `3f2c5a7`; follow-ups in `3b3d0e4`
-      and `2760546`, final green run 49514042095): all four interface
+      and `2760546`): all four interface
       orientations through capture record -> engine single rotation with
       straightening -> upright RGB10 pixels -> HEIF orientation 1; 16/16
-      orientation cases pass. Processed HEIC fallback frames are no longer
-      rotated a second time by the engine. Complete concurrency checking on the
-      whole app target: 42 Luma warnings before, 0 after, no `@unchecked` and no
+      orientation cases pass. Complete concurrency checking on the whole app
+      target: 42 Luma warnings before, 0 after, no `@unchecked` and no
       `nonisolated(unsafe)`. Engine output path is RGB10 Display P3 and its
       10-bit HEIF round-trip keeps 10 bits per component, Display P3, and the
       grey steps and values within bound.
 - [x] Next photo item in pass 9: inspect detail in Gallery. Zoomed photos now
-      pan by drag inside the card (clamped to `80 * (scale - 1)` points) and
-      reset on double tap or zoom out, so corners can be checked at full
-      resolution. Compiled clean; not yet viewed on a simulator or phone.
+      pan by drag inside the card (clamped to `80 * (scale - 1)` points) and reset on
+      double tap or zoom out, so corners can be checked at full resolution.
+      Compiled clean; still not viewed on a simulator or phone (the simulator
+      library has no saved Luma photo).
+- [x] Pass 10 (simulator run 49566235991 on `de534f1`; build run 49571555527 on
+      `98a6198` with 0 Luma warnings): CI simulator job
+      boots iPhone 17e (iOS 26.5), installs and launches Luma, reaches screens
+      by accessibility identifiers and labels, saves 14 screenshots and fails on
+      a crash, missing screen, clipped or non-hittable element. Three UI tests
+      pass (main screens, camera denied, photos denied) and prove each
+      permission, empty and no-calibration state shows a way forward. Pass 10
+      fixed contrast (dark text on orange primary buttons, legible selected
+      segment), honest disabled HDR/Night toggles, ask-aware permission rows,
+      a single-action camera-denied screen, and removed the hard cut at the
+      mode rail. `docs/MEASUREMENTS.md` holds passes 1 to 10.
 - [ ] Colour-gradient demosaic improvement: tried in pass 9, rejected by the
       bench (evaluated variant passed guards but worsened edge fringing
       from 3.107% to 3.255%), reverted in `ae9aebb`. Only retry with a design
       that lowers fringing without losing chart accuracy.
 
 ## Next
+
+Pass 10 could not start the first five items without the owner's iPhone or real
+photos; they stay open.
 
 - [ ] First measured run on the owner's iPhone with the harness on: engine time
       per stage, peak memory, thermal drift, dropped frames, and whether the
@@ -58,9 +72,6 @@ manual run with `publish = true`.
 - [ ] Decide on dual-camera capture after measuring the thermal cost.
 - [ ] Auto keystone from pitch and focal length, after the horizon is seen on a
       real photo.
-- [ ] Make the orientation and 10-bit benches call `LumaEngine.develop` end to
-      end on synthetic capture files, and test the processed-HEIC fallback on a
-      non-RAW device.
 - [ ] Remaining bench gaps only when real-photo numbers ask: a real DNG and a
       real bracket through the bench; a real 48 MP texture; a >3-frame fuse path
       only if capture ever produces more than three exposures.
