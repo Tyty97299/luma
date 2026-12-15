@@ -7,11 +7,11 @@ import QuartzCore
 /// the cinema overlays. All of it runs away from the main thread.
 final class HistogramAnalyzer: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     /// Called on the main thread, at most a few times a second.
-    var onHistogram: (([Float], Float) -> Void)?
+    var onHistogram: (@MainActor @Sendable ([Float], Float) -> Void)?
     /// Called on the metadata queue for every kept preview frame.
     var onFrame: ((CVPixelBuffer, TimeInterval) -> Void)?
     /// Called on the main thread when a new overlay image is ready.
-    var onOverlay: ((CGImage?) -> Void)?
+    var onOverlay: (@MainActor @Sendable (CGImage?) -> Void)?
 
     private let bins = 64
     private var lastEmit = Date.distantPast
@@ -24,8 +24,10 @@ final class HistogramAnalyzer: NSObject, AVCaptureVideoDataOutputSampleBufferDel
         modeLock.lock()
         overlayMode = mode
         modeLock.unlock()
-        if mode == .off {
-            DispatchQueue.main.async { [weak self] in self?.onOverlay?(nil) }
+        if mode == .off, let callback = onOverlay {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { callback(nil) }
+            }
         }
     }
 
@@ -90,8 +92,10 @@ final class HistogramAnalyzer: NSObject, AVCaptureVideoDataOutputSampleBufferDel
             let peak = histogram.max() ?? 1
             let normalised = peak > 0 ? histogram.map { $0 / peak } : histogram
             let mean = count > 0 ? total / Float(count) : 0
-            DispatchQueue.main.async { [weak self] in
-                self?.onHistogram?(normalised, mean)
+            if let callback = onHistogram {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { callback(normalised, mean) }
+                }
             }
         }
 
@@ -101,9 +105,9 @@ final class HistogramAnalyzer: NSObject, AVCaptureVideoDataOutputSampleBufferDel
                                        width: width,
                                        height: height,
                                        stride: stride,
-                                       mode: mode) {
-                DispatchQueue.main.async { [weak self] in
-                    self?.onOverlay?(image)
+                                       mode: mode), let callback = onOverlay {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { callback(image) }
                 }
             }
         }

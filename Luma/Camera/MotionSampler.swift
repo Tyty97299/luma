@@ -1,9 +1,10 @@
 import CoreMotion
 import Foundation
 import QuartzCore
+import os
 
 /// One reading of how the phone was moving.
-struct MotionSample {
+struct MotionSample: Sendable {
     var timestamp: TimeInterval
     var rotationX: Double
     var rotationY: Double
@@ -31,23 +32,31 @@ struct MotionSample {
 /// The capture layer asks for the sample nearest a frame's timestamp, so every
 /// frame carries the motion it was shot with. That is what lets the engine
 /// reject a blurred frame instead of averaging it into the stack.
-final class MotionSampler {
-    private let manager = CMMotionManager()
-    private let queue: OperationQueue = {
+final class MotionSampler: Sendable {
+    private struct State {
+        var manager: CMMotionManager?
+        var samples: [MotionSample] = []
+        var isRunning = false
+    }
+
+    private let state = OSAllocatedUnfairLock(uncheckedState: State())
+    private let capacity = 300
+
+    func start() {
         let queue = OperationQueue()
         queue.name = "luma.motion"
         queue.maxConcurrentOperationCount = 1
         queue.qualityOfService = .userInitiated
-        return queue
-    }()
-    private let lock = NSLock()
-    private var samples: [MotionSample] = []
-    private let capacity = 300
-    private(set) var isRunning = false
-
-    func start() {
-        guard manager.isDeviceMotionAvailable, isRunning == false else { return }
-        manager.deviceMotionUpdateInterval = 1.0 / 60.0
+        let manager: CMMotionManager? = state.withLockUnchecked { state in
+            guard state.isRunning == false else { return nil }
+            let manager = CMMotionManager()
+            guard manager.isDeviceMotionAvailable else { return nil }
+            manager.deviceMotionUpdateInterval = 1.0 / 60.0
+            state.manager = manager
+            state.isRunning = true
+            return manager
+        }
+        guard let manager else { return }
         manager.startDeviceMotionUpdates(to: queue) { [weak self] motion, _ in
             guard let self, let motion else { return }
             let sample = MotionSample(timestamp: motion.timestamp,
@@ -62,45 +71,45 @@ final class MotionSampler {
                                       yaw: motion.attitude.yaw)
             self.append(sample)
         }
-        isRunning = true
     }
 
     func stop() {
-        guard isRunning else { return }
-        manager.stopDeviceMotionUpdates()
-        isRunning = false
+        state.withLockUnchecked { state in
+            guard state.isRunning else { return }
+            state.manager?.stopDeviceMotionUpdates()
+            state.manager = nil
+            state.isRunning = false
+        }
     }
 
     private func append(_ sample: MotionSample) {
-        lock.lock()
-        samples.append(sample)
-        if samples.count > capacity {
-            samples.removeFirst(samples.count - capacity)
+        state.withLockUnchecked { state in
+            state.samples.append(sample)
+            if state.samples.count > capacity {
+                state.samples.removeFirst(state.samples.count - capacity)
+            }
         }
-        lock.unlock()
     }
 
     /// The sample closest to a moment, or nil when motion is not available.
     func sample(at timestamp: TimeInterval) -> MotionSample? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard samples.isEmpty == false else { return nil }
-        var best = samples[0]
-        var bestDelta = abs(best.timestamp - timestamp)
-        for sample in samples {
-            let delta = abs(sample.timestamp - timestamp)
-            if delta < bestDelta {
-                best = sample
-                bestDelta = delta
+        state.withLockUnchecked { state in
+            guard state.samples.isEmpty == false else { return nil }
+            var best = state.samples[0]
+            var bestDelta = abs(best.timestamp - timestamp)
+            for sample in state.samples {
+                let delta = abs(sample.timestamp - timestamp)
+                if delta < bestDelta {
+                    best = sample
+                    bestDelta = delta
+                }
             }
+            return bestDelta < 0.25 ? best : nil
         }
-        return bestDelta < 0.25 ? best : nil
     }
 
     func latest() -> MotionSample? {
-        lock.lock()
-        defer { lock.unlock() }
-        return samples.last
+        state.withLockUnchecked { $0.samples.last }
     }
 
     /// How far the phone rolled while a stack was shot, in degrees.

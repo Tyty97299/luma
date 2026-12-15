@@ -3,6 +3,7 @@ import Combine
 import CoreGraphics
 import Foundation
 import UIKit
+import os
 
 extension CaptureOrientation {
     /// The interface orientation is the one the preview and the photo share.
@@ -105,7 +106,7 @@ final class CameraController: ObservableObject {
     private(set) var device: AVCaptureDevice?
     private var currentInput: AVCaptureDeviceInput?
     private var activeDelegates: [Int64: PhotoCaptureDelegate] = [:]
-    private var pollTimer: Timer?
+    private let pollTimer = OSAllocatedUnfairLock<Timer?>(uncheckedState: nil)
     private var configured = false
 
     /// The largest photo dimensions this lens offers, and whether RAW is offered.
@@ -144,26 +145,25 @@ final class CameraController: ObservableObject {
         let sampler = motionSampler
         let buffer = ringBuffer
         analyzer.onHistogram = { [weak self] bins, mean in
-            MainActor.assumeIsolated {
-                self?.histogram = bins
-                self?.histogramMean = mean
-            }
+            self?.histogram = bins
+            self?.histogramMean = mean
         }
         analyzer.onFrame = { pixelBuffer, timestamp in
             let motion = sampler.sample(at: timestamp)
             buffer.push(pixelBuffer, timestamp: timestamp, motion: motion)
         }
         analyzer.onOverlay = { [weak self] image in
-            MainActor.assumeIsolated {
-                self?.overlayImage = image
-            }
+            self?.overlayImage = image
         }
         videoOutput.setSampleBufferDelegate(analyzer, queue: metadataQueue)
         videoOutput.alwaysDiscardsLateVideoFrames = true
     }
 
     deinit {
-        pollTimer?.invalidate()
+        pollTimer.withLockUnchecked { timer in
+            timer?.invalidate()
+            timer = nil
+        }
         motionSampler.stop()
     }
 
@@ -188,8 +188,10 @@ final class CameraController: ObservableObject {
     }
 
     func stop() {
-        pollTimer?.invalidate()
-        pollTimer = nil
+        pollTimer.withLockUnchecked { timer in
+            timer?.invalidate()
+            timer = nil
+        }
         motionSampler.stop()
         sessionQueue.async { [session] in
             if session.isRunning { session.stopRunning() }
@@ -920,8 +922,11 @@ final class CameraController: ObservableObject {
     // MARK: - Live values
 
     private func startPolling() {
-        pollTimer?.invalidate()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
+        pollTimer.withLockUnchecked { timer in
+            timer?.invalidate()
+            timer = nil
+        }
+        let timer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
             // Scheduled on the main run loop, so this always fires on main.
             MainActor.assumeIsolated {
                 guard let self, let device = self.device else { return }
@@ -930,7 +935,8 @@ final class CameraController: ObservableObject {
                 self.latestMotion = self.motionSampler.latest()
             }
         }
-        pollTimer?.tolerance = 0.2
+        timer.tolerance = 0.2
+        pollTimer.withLockUnchecked { $0 = timer }
     }
 
     /// The dimensions actually requested for the processed path.

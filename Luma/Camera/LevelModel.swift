@@ -2,6 +2,7 @@ import Combine
 import CoreMotion
 import Foundation
 import UIKit
+import os
 
 /// The horizon line, from the phone's own gyro.
 @MainActor
@@ -9,11 +10,17 @@ final class LevelModel: ObservableObject {
     @Published private(set) var roll: Double = 0
     @Published private(set) var pitch: Double = 0
 
-    private let manager = CMMotionManager()
+    private struct State {
+        var manager: CMMotionManager?
+    }
+
+    private let state = OSAllocatedUnfairLock(uncheckedState: State())
 
     init() {
+        let manager = CMMotionManager()
         guard manager.isDeviceMotionAvailable else { return }
         manager.deviceMotionUpdateInterval = 1.0 / 30.0
+        state.withLockUnchecked { $0.manager = manager }
         manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
             guard let motion else { return }
             let gx = motion.gravity.x
@@ -39,6 +46,9 @@ final class LevelModel: ObservableObject {
     }
 
     deinit {
-        manager.stopDeviceMotionUpdates()
+        state.withLockUnchecked { state in
+            state.manager?.stopDeviceMotionUpdates()
+            state.manager = nil
+        }
     }
 }
