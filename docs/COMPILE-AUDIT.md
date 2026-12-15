@@ -1,13 +1,15 @@
-# Compile audit — v1.0.1, pass 7
+# Compile audit — v1.0.1, pass 8
 
 **The app compiles, the maths tests pass, the real kernels run in CI and the
-picture check passes its guards, with zero Swift compiler warnings.** The final
-code run **49476726046** (commit `fca0926`, `macos-26`, Xcode 26.6) completed
-`success`: it compiled `Luma/Engine/Shaders.metal` at run time, passed **88 test
-cases** (71 maths tests, 17 picture tests: 3 CPU and 14 Metal), built the
-unsigned iOS app, packed the IPA artifact and published the picture report as
-annotations (9 notices, 24,027 chars). Version is 1.0.1. No tag and no release
-were created.
+picture check passes its guards, with zero Swift compiler warnings.** The
+measured code run **49488174750** (commit `127b565`, `macos-26`, Xcode 26.6)
+completed `success`: it compiled `Luma/Engine/Shaders.metal` at run time, passed
+**104 test cases** (83 maths tests, 21 picture tests: 3 CPU, 2 pure alignment,
+1 CoreImage warp, 1 ImageIO save and 14 Metal), built the unsigned iOS app,
+packed the IPA artifact and published the picture report as annotations
+(11 notices, 28,190 chars). Version is 1.0.1. No tag and no release were
+created. Complete Swift concurrency checking on the app target is deferred with
+its reason stated below.
 
 ## What each pass proved, by run id
 
@@ -26,6 +28,8 @@ were created.
 | 7 | 49473707062 | 9d23696 | First green code run of pass 7 (engine, kernels and bench). All steps `success`: engine maths (71 + 17 = 88 tests, 0 failures), runtime shader compile, Release build for generic iOS device, unsigned IPA, report artifact. Zero Swift compiler warnings; zero Luma warnings. |
 | 7 | 49474910472 | 5b84daa | Pass 7 docs commit (`COMPILE-AUDIT.md`, `ROADMAP.md`): `success`. |
 | 7 | 49476726046 | fca0926 | **Final green code run of pass 7, after the audit fixes.** All steps `success`, 88 tests, 0 failures, zero Swift compiler warnings. Adds: the app's Bright Night ladder is a real −2/0/+2 EV shutter bracket (was an unused bias ladder, gains all 1); demosaic ramp bounds are asserted; fusion/lighten ceiling 4.000 linear (+2.00 stops); seven-frame equal-gain lighten keeps the per-channel maximum (worst error 0.0002). Report 9 notices, 24,027 chars. |
+| 8 | 49484132688 | (pre-fix) | Appeared green but the test process crashed (index out of range); the workflow masked it with `|| true`. CI fixed in `331dd30`, test fixed in `56fcea3`/`e7febcb`/`127b565`. Not counted as a pass. |
+| 8 | 49488174750 | 127b565 | **Final green code run of pass 8.** All steps `success`; 104 tests, 0 failures; zero Luma compiler warnings. Proved: synthetic frame alignment (7 cases, residual shift ≤ 0.048 px at 12 MP and 0.047 px at 48 MP, rotation ≤ 0.0007°, aligned sharpness 99.8–100% of perfect in every case); gyro picker drops the 13.5 deg/s frame, keeps the 14.0 deg/s reference and aligner recovers all kept frames; ImageIO HEIF round-trip keeps dimensions, Display P3, orientation 1 and 6, ISO, exposure, focal length, lens, date, ASCII note and software name; DNG is not writable by ImageIO. |
 
 ## Numbers measured on run 49476726046
 
@@ -139,17 +143,124 @@ Guards: black output < 1e-4; no channel > 1.0; no channel held flat at 1.0 for
 an input below 0.98; white ≥ 0.999; neutral ramp monotonic; non-warm looks keep
 neutral 0.18 within 1e-3; warm must have red above blue.
 
-## Warnings, as run 49476726046 reports them
 
-- **Luma compiler warnings: zero.** The annotation set of run 49476726046
-  contains no Swift or Metal warning (after `9d23696` removed the unused
-  `srgb_encode` helper). (The earlier run 49472756811 showed
-  `Luma/Engine/Shaders.metal:9:22: warning: unused function 'srgb_encode'`.)
+## Numbers measured on run 49488174750 (pass 8)
+
+All numbers below come from the annotations of run 49488174750 on commit
+`127b565`. Each guarded check uses `XCTAssert`.
+
+### 1. Frame alignment bench (synthetic frames with known motion)
+
+Three frames per case (a reference and two frames moved by +motion and −motion)
+with independent noise (sigma 0.02) and different exposures (1.00, 0.78, 1.22).
+The aligner sees the engine's 512-pixel-wide luma plane: 512x384 over a
+4032x3024 12 MP frame (7.875 full pixels per plane pixel), or over an 8000x6000
+48 MP frame (15.625). Residual is the worst of the two moved frames. Sharpness
+is Laplacian variance of the central 464x336 crop; detail is the correlation of
+that merged Laplacian with the noise-free scene (ghosting can inflate variance
+with false edges but lowers this correlation).
+
+| case | scale (px/plane px) | residual shift (px) | residual rotation (deg) | sharpness aligned | sharpness perfect | sharpness no-align | aligned / perfect | no-align / perfect | detail aligned | detail perfect | detail no-align |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| shift 1 px | 7.875 | 0.048 | 0.0003 | 0.00250 | 0.00251 | 0.00257 | 99.8% | 102.5% | 0.7935 | 0.7927 | 0.7819 |
+| shift 4 px | 7.875 | 0.026 | 0.0003 | 0.00217 | 0.00217 | 0.00247 | 100.0% | 113.6% | 0.8501 | 0.8501 | 0.7749 |
+| shift 12 px | 7.875 | 0.021 | 0.0007 | 0.00217 | 0.00217 | 0.00186 | 100.0% | 85.8% | 0.8493 | 0.8493 | 0.6824 |
+| rotation 0.2 deg | 7.875 | 0.017 | 0.0003 | 0.00216 | 0.00216 | 0.00243 | 100.0% | 112.2% | 0.8495 | 0.8495 | 0.7668 |
+| rotation 1 deg | 7.875 | 0.007 | 0.0001 | 0.00221 | 0.00221 | 0.00160 | 100.0% | 72.3% | 0.8408 | 0.8408 | 0.4105 |
+| shift 6 px + 0.6 deg | 7.875 | 0.011 | 0.0001 | 0.00221 | 0.00221 | 0.00183 | 100.0% | 82.9% | 0.8413 | 0.8413 | 0.5595 |
+| 48 MP: 12 px + 0.8 deg | 15.625 | 0.047 | 0.0004 | 0.00220 | 0.00220 | 0.00170 | 100.0% | 76.9% | 0.8419 | 0.8419 | 0.4752 |
+
+Verdict: pass (residual shift ≤ 0.25 px at 12 MP and ≤ 0.5 px at 48 MP,
+residual rotation ≤ 0.02°, aligned sharpness ≥ 98% of perfect, aligned detail
+fidelity > no alignment). On the tiny 1–4 px shifts and 0.2° rotation, raw
+Laplacian variance of the unaligned merge is slightly above perfect because
+ghosting adds false edges; detail fidelity correctly ranks aligned (0.79–0.85)
+above no-align (0.77–0.78). On larger motion no-align sharpness collapses to
+72–86% of perfect while aligned holds 100%.
+
+What changed in the code: `FrameAligner` now uses a 512-px luma plane rendered
+RGBA8 and converted to Rec. 709 luma, a normalised quarter-resolution coarse
+translation search, an angle scan over −2°…+2°, and a three-level multi-scale
+Gauss-Newton fit of dx, dy and clockwise rotation with Catmull-Rom bicubic
+sampling, then returns confidence as final correlation (≥ 0.15 kept).
+`FrameAligner.aligned` warps the target back to the reference frame.
+`CameraController` uses `MotionPicker`, which drops frames with angular speed
+≥ 12 deg/s (finite values) and never drops the reference frame.
+
+### 2. Gyro picker and aligner (invented rotation rates)
+
+Invented rates in deg/s: `[2.0, 14.0, 13.5, 0.5]`, reference index 1 (14.0
+deg/s). The picker dropped original index 2 (13.5 deg/s), kept ids `[0, 1, 3]`
+and kept the reference frame index 1 even though its rate is above the 12 deg/s
+limit.
+
+| kept frame id | rate (deg/s) | true rotation (deg) | aligner rotation (deg) | rotation error (deg) | residual shift (px) |
+| --- | --- | --- | --- | --- | --- |
+| 0 | 2.0 | 0.2 | 0.200 | 0.0003 | 0.009 |
+| 1 | 14.0 | 0.7 | 0.701 | 0.0006 | 0.009 |
+| 3 | 0.5 | 1.0 | 1.000 | 0.0005 | 0.008 |
+
+### 3. CoreImage alignment path (software renderer)
+
+A 512x384 synthetic CIImage moved +5 px right, +3 px down and 0.5° clockwise,
+rasterised into the fixed reference frame, rendered through `lumaPlane`,
+estimated, then warped back with `FrameAligner.aligned` and compared inside a
+16 px border: estimated shift (4.996, 3.004) px, rotation 0.500°, correlation
+0.9999, RMS difference 1.744/255. This checks the y-flip and rotation sign of
+the real CoreImage helper.
+
+### 4. Save round-trip through ImageIO HEIF
+
+`PhotoEncoder.writeHEIF` encoded a 96x64 Display P3 image and a 120x90 image,
+then ImageIO decoded them. Everything promised survived in the final run:
+
+- Pixel dimensions 96x64 (props and decoded); ColorModel RGB; ProfileName
+  "Display P3"; decoded colour space `kCGColorSpaceDisplayP3` (the constant
+  name of Display P3; the earlier failure was a test name comparison, not a
+  colour loss).
+- Orientation 1 after straightening; orientation 6 for a portrait shot not
+  straightened: raw 120x90, EXIF 6, displays 90x120 through ImageIO's
+  transformed thumbnail; both keep Display P3 and the note.
+- EXIF ISO 800, exposure 1/60 s (0.016667), focal length 6.86 mm, lens model,
+  dateTimeOriginal `2026:05:28 20:26:40`, userComment `Luma engine - Photo`;
+  TIFF Software `Luma 1.0.1`.
+
+One real loss was found and fixed at the root: the note originally used a
+non-ASCII middle dot (`Luma engine · Photo`). ImageIO read it back as
+`Luma engine ? Photo`; the writer now uses an ASCII hyphen, and the round-trip
+keeps the note exactly. Two limits: ImageIO's writable types do not include
+DNG (`com.adobe.raw-image`), so no DNG round-trip was possible or measured;
+per-shot `sourceNote` and `mergeNote` are not in HEIF (they live in
+`ShotLibrary`'s JSON index). The engine still writes upright pixels with
+orientation 1; the orientation-6 tag is supported and tested in
+`PhotoEncoder.writeHEIF`, not yet used by the engine for portrait shots.
+
+### 5. Concurrency checking deferred
+
+Complete strict concurrency checking is **not enabled** in this pass; the app
+target keeps `SWIFT_STRICT_CONCURRENCY = minimal`. Reason: `LumaMath` compiles
+clean under `swift build -Xswiftc -strict-concurrency=complete` (zero
+concurrency warnings; only the unhandled-files packaging warning), but the app
+target spans AVFoundation capture delegates, CoreMotion, CoreImage/Metal
+rendering, `Task.detached` pipelines and SwiftUI across `CameraController`,
+`LumaEngine` and `ShotPipeline`. Turning on complete checking there requires
+`Sendable`/actor-isolation changes across those boundaries and is too large
+and risky for one pass; the app target was not warning-scoped in this pass, so
+the next pass must first inventory it. It is the next roadmap item. No CI was
+broken. An audit found the alignment-rejection path could save a single
+reference frame while the note still claimed a merge when every other frame was
+rejected; the engine now excludes frames whose plane cannot be rendered and
+rebuilds the single-frame note without a merge claim.
+
+## Warnings, as run 49488174750 reports them
+
+- **Luma compiler warnings: zero.** The annotation set of run 49488174750
+  contains no Swift or Metal warning.
 - **Not ours (tool notices):** `Node.js 20 is deprecated` for
   `actions/checkout@v4` and `actions/upload-artifact@v4`;
   `appintentsmetadataprocessor: Metadata extraction skipped. No
   AppIntents.framework dependency found.` Luma has no AppIntents.
-- The report was published in 9 notices (24,027 chars).
+- The report was published in 11 notices (28,190 chars).
 
 ## What remains unmeasured (honest list)
 
@@ -183,24 +294,49 @@ neutral 0.18 within 1e-3; warm must have red above blue.
   vignettes (`luma_flat_field`), faces and real skin in a photograph
   (`luma_skin`), a real photo for horizon rotation, the engine's
   `CIGaussianBlur` detail layers (the bench uses its own Gaussian with the same
-  sigmas), frame alignment, HEIF encode and EXIF.
-- **Swift 6 language mode:** the project uses Swift 5 with minimal strict
-  concurrency. `ShotPipeline` (`Task.detached` with a non-`Sendable` request and
-  progress closure) is valid there and would need `Sendable` work under Swift 6.
+  sigmas).
+- **Alignment:** synthetic luma-plane frames with synthetic noise and
+  exposure only: no real phone bracket, no rolling shutter, motion blur,
+  parallax or lens distortion, no real 48 MP texture (the 48 MP case is the
+  same 512x384 plane scaled to 15.625 px/plane px), no translation larger
+  than 12 px (0.77 plane px at 48 MP, 1.52 plane px at 12 MP) and no rotation
+  larger than 1° (the scan covers ±2°). The gyro picker
+  is tested with invented rates and synthetic frames, not live CoreMotion data.
+  The CoreImage warp path is checked on a 512x384 software-rendered image, not
+  on the phone GPU or a full engine merge.
+- **Save path:** `PhotoEncoder.writeHEIF` round-trip is checked with synthetic
+  8-bit Display P3 CGImages, not the engine's 10-bit output; DNG cannot be
+  written by ImageIO, so no DNG round-trip was measured; `ShotLibrary` JSON and
+  Photos-library import are not part of the round-trip; the engine still writes
+  orientation 1 only.
+- **Swift 6 language mode / complete concurrency:** the project uses Swift 5
+  with minimal strict concurrency. `ShotPipeline` (`Task.detached` with a
+  non-`Sendable` request and progress closure) is valid there and would need
+  `Sendable` work under Swift 6. `LumaMath` was checked clean with
+  `-strict-concurrency=complete`; complete checking of the app target is
+  deferred with the reason above.
 
 ## Tests and checks that ran
 
-- CI run 49476726046 (macOS 26, Apple Paravirtual Metal device): **88 test
-  cases** — 71 maths tests (`Tests/LumaMathTests`), 17 picture tests
-  (`Tests/LumaPictureTests`: 3 CPU + 14 Metal), 0 failures, 0 skipped on the
-  runner. Runtime Metal shader compile, Release build for a generic iOS device,
-  unsigned IPA, picture report artifact and annotations.
-- Linux Swift 6.0.3: `swift test` — 74 cases (71 maths + 3 CPU picture), 0
-  failures. Metal tests do not exist on Linux and are listed as not run.
+- CI run 49488174750 (macOS 26, Apple Paravirtual Metal device): **104 test
+  cases** — 83 maths tests (`Tests/LumaMathTests`), 21 picture tests
+  (`Tests/LumaPictureTests`: 3 CPU + 2 pure alignment + 1 CoreImage warp +
+  1 ImageIO save + 14 Metal), 0 failures, 0 skipped on the runner. Runtime
+  Metal shader compile, Release build for a generic iOS device, unsigned IPA,
+  picture report artifact and annotations.
+- Linux Swift 6.0.3: `swift test` — 88 cases (83 maths + 3 CPU + 2 pure
+  alignment), 0 failures. ImageIO, CoreImage and Metal tests do not exist on
+  Linux and are listed as not run.
+- Earlier in pass 8, run 49484132688 appeared green but the test process
+  crashed with an index-out-of-range error; the workflow had `swift test ... ||
+  true`. The workflow was fixed (`331dd30`) to fail on a non-zero test exit and
+  require `picture-report.md`; the test crash was a size mismatch in the new
+  CoreImage test and was fixed (`56fcea3`, `e7febcb`, `127b565`).
 
 ## Limits still open (not compile errors)
 
-- Swift 6 mode / `Sendable` on the capture pipeline (above).
+- Swift 6 mode / complete concurrency checking on the app target (deferred
+  above; `LumaMath` is clean, the app target is not yet checked).
 - The denoise pass allocates one full-size texture per direction.
 - Memory is sampled per stage, not continuously.
 - Straightening resamples the merged frame once, so a tilted photo is very
