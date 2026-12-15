@@ -68,7 +68,7 @@ final class EngineOrientationPictureTests: XCTestCase {
         return context.createCGImage(image, from: extent, format: .RGBA8, colorSpace: colorSpace)
     }
 
-    /// Top-first RGBA8 bitmap of a CGImage, as drawn for display.
+    /// Top-first RGBA8 bitmap of a CGImage.
     private func bitmap(of image: CGImage) -> [UInt8]? {
         let width = image.width
         let height = image.height
@@ -77,8 +77,6 @@ final class EngineOrientationPictureTests: XCTestCase {
                                       bitsPerComponent: 8, bytesPerRow: width * 4,
                                       space: colorSpace,
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
-        context.translateBy(x: 0, y: CGFloat(height))
-        context.scaleBy(x: 1, y: -1)
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         return bytes
     }
