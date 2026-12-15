@@ -103,6 +103,8 @@ struct ShotDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var scale: CGFloat = 1
     @State private var baseScale: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var baseOffset: CGSize = .zero
     @State private var shareItem: ShareItem?
     @State private var showRedevelop = false
     @State private var isWorking = false
@@ -169,18 +171,35 @@ struct ShotDetailView: View {
                     .resizable()
                     .scaledToFit()
                     .scaleEffect(scale)
+                    .offset(offset)
                     .gesture(
                         MagnificationGesture()
                             .onChanged { value in
                                 scale = min(max(baseScale * value, 1), 6)
+                                if scale <= 1 { offset = .zero }
                             }
-                            .onEnded { _ in baseScale = scale }
+                            .onEnded { _ in
+                                baseScale = scale
+                                if scale <= 1 { offset = .zero; baseOffset = .zero } else { baseOffset = offset }
+                            }
+                    )
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 4)
+                            .onChanged { value in
+                                guard scale > 1 else { return }
+                                let limit = 180 * (scale - 1)
+                                offset = CGSize(width: min(max(baseOffset.width + value.translation.width, -limit), limit),
+                                                height: min(max(baseOffset.height + value.translation.height, -limit), limit))
+                            }
+                            .onEnded { _ in baseOffset = offset }
                     )
                     .onTapGesture(count: 2) {
                         Haptics.tap()
                         withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {
                             scale = scale > 1 ? 1 : 2.4
                             baseScale = scale
+                            offset = .zero
+                            baseOffset = .zero
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
