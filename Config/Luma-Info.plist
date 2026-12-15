@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Luma uses the camera to take photos. Every photo is processed on this iPhone and never leaves it.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Luma saves the photos you take to your photo library.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Luma shows the photos it saved so you can view, re-develop, share or delete them.</string>
+	<key>UIRequiresFullScreen</key>
+	<true/>
+	<key>UIViewControllerBasedStatusBarAppearance</key>
+	<false/>
+</dict>
+</plist>
