@@ -53,11 +53,23 @@ final class BracketTests: XCTestCase {
         XCTAssertLessThanOrEqual(steps[0].iso, 3200)
     }
 
-    func testBrightNightHasThreeExposureBiasesInOrder() {
+    func testBrightNightIsARealFourToOneBracket() {
         let steps = steps(.brightNight)
         XCTAssertEqual(steps.count, 3)
-        XCTAssertEqual(steps.map { $0.bias }, [0, 1.5, 3.0])
-        XCTAssertEqual(Set(steps.map { $0.seconds }).count, 1)
+        XCTAssertEqual(steps.map { $0.bias }, [-2, 0, 2])
+        // Dark, base, bright: the shutter quadruples each step, ISO is equal.
+        XCTAssertEqual(steps[1].seconds, steps[0].seconds * 4, accuracy: 1e-9)
+        XCTAssertEqual(steps[2].seconds, steps[1].seconds * 4, accuracy: 1e-9)
+        XCTAssertEqual(Set(steps.map { $0.iso }).count, 1)
+        XCTAssertLessThanOrEqual(steps[2].seconds, CaptureMode.brightNight.longestExposure + 1e-9)
+        // The engine's gains, from the recorded shutter and ISO, are 4, 1, 0.25.
+        let gains = steps.map { step in
+            PhotoTuning.exposureGain(seconds: step.seconds, iso: step.iso,
+                                     referenceSeconds: steps[1].seconds, referenceISO: steps[1].iso)
+        }
+        XCTAssertEqual(gains[0], 4, accuracy: 1e-4)
+        XCTAssertEqual(gains[1], 1, accuracy: 1e-4)
+        XCTAssertEqual(gains[2], 0.25, accuracy: 1e-4)
     }
 
     func testLongExposureIsOneSecondOrLessPerFrame() {

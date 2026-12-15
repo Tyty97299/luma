@@ -69,7 +69,7 @@ enum CaptureMode: String, CaseIterable, Identifiable, Codable, Sendable {
         case .nightPortrait: "Five frames, then a face-aware tone map that keeps skin colour."
         case .astro: "Seven long frames on a tripod, with dark subtraction and star-safe denoise."
         case .longExposure: "Seven frames merged by the brightest sample: light trails, smooth water."
-        case .brightNight: "Three frames with a hard shadow lift that keeps the sky dark."
+        case .brightNight: "Three frames at -2, 0 and +2 EV, fused: highlights kept, shadows lifted, sky dark."
         }
     }
 
@@ -168,11 +168,19 @@ enum CaptureMode: String, CaseIterable, Identifiable, Codable, Sendable {
                 ExposureStep(seconds: seconds, iso: min(safeISO, 400), bias: 0, automatic: false)
             }
         case .brightNight:
-            let seconds = max(minSeconds, min(max(base * 2, 0.05), min(maxSeconds, 0.2)))
-            let ladder: [Float] = [0, 1.5, 3.0]
-            return ladder.map { bias in
-                ExposureStep(seconds: seconds, iso: min(safeISO, 1600), bias: bias, automatic: false)
-            }
+            // A real exposure bracket in shutter time: dark, base and bright
+            // frames at -2, 0 and +2 EV. PhotoTuning.exposureGain then reads
+            // 4, 1 and 0.25 from the recorded shutter and ISO.
+            let iso = min(safeISO, 1600)
+            let ceiling = min(maxSeconds, longestExposure)
+            let low = max(minSeconds * 4, 0.0005)
+            let high = max(low, ceiling / 4)
+            let baseSeconds = max(low, min(max(base * 2, 0.0125), high))
+            return [
+                ExposureStep(seconds: max(minSeconds, baseSeconds / 4), iso: iso, bias: -2, automatic: false),
+                ExposureStep(seconds: baseSeconds, iso: iso, bias: 0, automatic: false),
+                ExposureStep(seconds: min(ceiling, baseSeconds * 4), iso: iso, bias: 2, automatic: false)
+            ]
         }
     }
 }
