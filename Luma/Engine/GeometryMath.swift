@@ -7,6 +7,12 @@ import Foundation
 /// Foundation only, so `swift test` builds it as part of `LumaMath` and the app
 /// target compiles the same file.
 enum GeometryMath {
+    /// Inside this many degrees the frame is level. It is the noise floor of
+    /// the gyro, not a judgement about the photo.
+    static let minimumStraighten = 0.2
+    /// Past this the crop would throw away too much of the picture.
+    static let maximumStraighten = 8.0
+
     /// Roll of the phone in degrees, from the gravity vector in the device
     /// frame. Zero is level. Positive means the phone is turned clockwise when
     /// the screen is seen from the front, so the horizon in the photo leans the
@@ -86,5 +92,51 @@ enum GeometryMath {
         return StraightenPlan(rotationDegrees: -rollDegrees,
                               width: crop.width,
                               height: crop.height)
+    }
+
+    /// What happened to the horizon for one photo, and why.
+    enum StraightenDecision: Equatable {
+        /// Rotate by the plan, then crop to its upright frame.
+        case rotate(StraightenPlan)
+        /// The switch is off.
+        case off
+        /// Inside the noise floor; nothing to do.
+        case alreadyLevel
+        /// Tilted past the range where the crop keeps most of the picture.
+        case pastRange
+
+        var plan: StraightenPlan? {
+            if case .rotate(let plan) = self { return plan }
+            return nil
+        }
+
+        /// The words that go in the photo note. The engine and the tests call
+        /// this one function, so the note cannot drift from the decision.
+        func note(rollDegrees: Double) -> String {
+            switch self {
+            case .rotate:
+                String(format: "straightened %.1f°", abs(rollDegrees))
+            case .off:
+                "not straightened, switch off"
+            case .alreadyLevel:
+                "already level"
+            case .pastRange:
+                "past \(Int(GeometryMath.maximumStraighten))°, left as shot"
+            }
+        }
+    }
+
+    /// One decision for the engine, the note and the tests.
+    static func straightenDecision(rollDegrees: Double, width: Int, height: Int,
+                                   enabled: Bool = true) -> StraightenDecision {
+        guard enabled else { return .off }
+        guard rollDegrees.isFinite, width > 0, height > 0 else { return .alreadyLevel }
+        let magnitude = abs(rollDegrees)
+        if magnitude < minimumStraighten { return .alreadyLevel }
+        if magnitude > maximumStraighten { return .pastRange }
+        guard let plan = straightenPlan(rollDegrees: rollDegrees, width: width, height: height, enabled: true) else {
+            return .alreadyLevel
+        }
+        return .rotate(plan)
     }
 }
