@@ -15,7 +15,7 @@ static inline float luma_of(float3 c) {
     return dot(c, float3(0.2126f, 0.7152f, 0.0722f));
 }
 
-// MARK: - Bayer demosaic (Malvar-He-Cutler, 5x5 gradient corrected)
+// MARK: - Bayer demosaic (Hamilton-Adams green + colour difference)
 
 // 0 = RGGB, 1 = BGGR, 2 = GRBG, 3 = GBRG.
 static inline int luma_color_at(int x, int y, int cfa) {
@@ -45,6 +45,35 @@ static inline float luma_raw_at(texture2d<uint, access::read> raw,
     return clamp((value - blackLevel) / span, 0.0f, 1.0f);
 }
 
+// Hamilton-Adams edge-directed green at a red or blue site (5x5). `tune.x` is
+// the weight of the gradient correction (0 = bilinear green, 1 = full), `tune.y`
+// selects the smaller-gradient axis (0 = average both), `tune.z` clamps the
+// result to the range of the four raw green neighbours.
+static inline float luma_green_at(texture2d<uint, access::read> raw,
+                                  texture2d<float, access::sample> bias,
+                                  int x, int y,
+                                  uint width, uint height,
+                                  int cfa, float4 black, float white, float biasStrength,
+                                  float4 tune)
+{
+    #define RAW_OFF(dx, dy) luma_raw_at(raw, bias, x + (dx), y + (dy), width, height, cfa, black, white, biasStrength)
+    float c = RAW_OFF(0, 0);
+    float gl = RAW_OFF(-1, 0), gr = RAW_OFF(1, 0);
+    float gu = RAW_OFF(0, -1), gd = RAW_OFF(0, 1);
+    float lapH = 2.0f * c - RAW_OFF(-2, 0) - RAW_OFF(2, 0);
+    float lapV = 2.0f * c - RAW_OFF(0, -2) - RAW_OFF(0, 2);
+    #undef RAW_OFF
+    float gH = 0.5f * (gl + gr) + 0.25f * tune.x * lapH;
+    float gV = 0.5f * (gu + gd) + 0.25f * tune.x * lapV;
+    float dH = fabs(gl - gr) + fabs(lapH);
+    float dV = fabs(gu - gd) + fabs(lapV);
+    float g = mix(0.5f * (gH + gV), dH < dV ? gH : gV, clamp(tune.y, 0.0f, 1.0f));
+    if (tune.z > 0.5f) {
+        g = clamp(g, min(min(gl, gr), min(gu, gd)), max(max(gl, gr), max(gu, gd)));
+    }
+    return g;
+}
+
 kernel void luma_demosaic(texture2d<uint, access::read> raw [[texture(0)]],
                           texture2d<float, access::write> dst [[texture(1)]],
                           texture2d<float, access::sample> bias [[texture(2)]],
@@ -54,6 +83,7 @@ kernel void luma_demosaic(texture2d<uint, access::read> raw [[texture(0)]],
                           constant float3 &wb [[buffer(3)]],
                           constant float &biasStrength [[buffer(4)]],
                           constant float3x3 &cameraToP3 [[buffer(5)]],
+                          constant float4 &tune [[buffer(6)]],
                           uint2 gid [[thread_position_in_grid]])
 {
     const uint width = raw.get_width();
@@ -63,39 +93,33 @@ kernel void luma_demosaic(texture2d<uint, access::read> raw [[texture(0)]],
     int x = int(gid.x);
     int y = int(gid.y);
     int color = luma_color_at(x, y, cfa);
-
     #define RAW_AT(dx, dy) luma_raw_at(raw, bias, x + (dx), y + (dy), width, height, cfa, black, white, biasStrength)
+    #define GREEN_AT(dx, dy) luma_green_at(raw, bias, x + (dx), y + (dy), width, height, cfa, black, white, biasStrength, tune)
 
     float center = RAW_AT(0, 0);
     float3 rgb;
 
     if (color == 0 || color == 2) {
-        // Green at a red or blue site.
-        float green = (4.0f * center
-                     + 2.0f * (RAW_AT(0, -1) + RAW_AT(0, 1) + RAW_AT(1, 0) + RAW_AT(-1, 0))
-                     - (RAW_AT(0, -2) + RAW_AT(0, 2) + RAW_AT(2, 0) + RAW_AT(-2, 0))) / 8.0f;
-        // The opposite colour sits on the diagonals.
-        float opposite = (6.0f * center
-                        + 2.0f * (RAW_AT(0, -1) + RAW_AT(0, 1) + RAW_AT(1, 0) + RAW_AT(-1, 0))
-                        - 1.5f * (RAW_AT(0, -2) + RAW_AT(0, 2) + RAW_AT(2, 0) + RAW_AT(-2, 0))) / 8.0f;
+        // Red or blue site: green from both axes, edge-directed; the opposite
+        // colour from the four diagonal colour differences (other - green).
+        float green = GREEN_AT(0, 0);
+        float opposite = (RAW_AT(-1, -1) - GREEN_AT(-1, -1))
+                       + (RAW_AT(1, -1) - GREEN_AT(1, -1))
+                       + (RAW_AT(-1, 1) - GREEN_AT(-1, 1))
+                       + (RAW_AT(1, 1) - GREEN_AT(1, 1));
+        opposite = green + 0.25f * opposite;
         rgb = color == 0 ? float3(center, green, opposite) : float3(opposite, green, center);
     } else {
-        // Green site: one colour is horizontal, the other vertical.
+        // Green site: one colour lies left/right, the other up/down. Each is
+        // the centre green plus the mean colour difference at those neighbours.
         bool redHorizontal = luma_color_at(x + 1, y, cfa) == 0;
-        float horizontal = (5.0f * center
-                          + 4.0f * (RAW_AT(1, 0) + RAW_AT(-1, 0))
-                          - (RAW_AT(1, -1) + RAW_AT(-1, -1) + RAW_AT(1, 1) + RAW_AT(-1, 1))
-                          - (RAW_AT(0, -1) + RAW_AT(0, 1))
-                          + 0.5f * (RAW_AT(0, -2) + RAW_AT(0, 2))) / 8.0f;
-        float vertical = (5.0f * center
-                        + 4.0f * (RAW_AT(0, -1) + RAW_AT(0, 1))
-                        - (RAW_AT(1, -1) + RAW_AT(-1, -1) + RAW_AT(1, 1) + RAW_AT(-1, 1))
-                        - (RAW_AT(1, 0) + RAW_AT(-1, 0))
-                        + 0.5f * (RAW_AT(2, 0) + RAW_AT(-2, 0))) / 8.0f;
+        float horizontal = center + 0.5f * ((RAW_AT(-1, 0) - GREEN_AT(-1, 0)) + (RAW_AT(1, 0) - GREEN_AT(1, 0)));
+        float vertical = center + 0.5f * ((RAW_AT(0, -1) - GREEN_AT(0, -1)) + (RAW_AT(0, 1) - GREEN_AT(0, 1)));
         rgb = redHorizontal ? float3(horizontal, center, vertical) : float3(vertical, center, horizontal);
     }
 
     #undef RAW_AT
+    #undef GREEN_AT
 
     // White balance first, then the DNG colour matrix: camera native RGB to
     // linear Display P3. Without this the own path would be the wrong colour.
@@ -175,62 +199,54 @@ kernel void luma_denoise(texture2d<float, access::read> src [[texture(0)]],
     dst.write(float4(sum / weightSum, center.a), gid);
 }
 
-// MARK: - Exposure fusion (Mertens-style weights, per pixel)
+// MARK: - Exposure fusion (exposure-normalised radiance, validity weights)
 
-static inline float well_exposed(float3 linearColour) {
-    float3 encoded = srgb_encode(linearColour);
-    float luma = luma_of(encoded);
-    float distance = luma - 0.5f;
-    return exp(-(distance * distance) / (2.0f * 0.22f * 0.22f));
-}
-
-static inline float local_contrast(texture2d<float, access::read> img, uint2 gid) {
-    uint width = img.get_width();
-    uint height = img.get_height();
-    uint xr = gid.x + 1 < width ? gid.x + 1 : gid.x;
-    uint yd = gid.y + 1 < height ? gid.y + 1 : gid.y;
-    float here = luma_of(srgb_encode(img.read(gid).rgb));
-    float right = luma_of(srgb_encode(img.read(uint2(xr, gid.y)).rgb));
-    float down = luma_of(srgb_encode(img.read(uint2(gid.x, yd)).rgb));
-    return fabs(here - right) + fabs(here - down);
-}
-
-static inline float saturation_of(texture2d<float, access::read> img, uint2 gid) {
-    float3 c = srgb_encode(img.read(gid).rgb);
-    float mean = (c.r + c.g + c.b) / 3.0f;
-    float variance = ((c.r - mean) * (c.r - mean) + (c.g - mean) * (c.g - mean) + (c.b - mean) * (c.b - mean)) / 3.0f;
-    return sqrt(max(variance, 0.0f));
+// Weight of one frame's pixel in `luma_fuse`: the raw frame luma opens the
+// shadow gate as (luma / shadowHigh)^shadowPower, and the raw max channel
+// closes the highlight gate smoothly from highlightLow to highlightHigh so a
+// clipped frame gets no weight. The blend itself uses gain-normalised frames.
+static inline float luma_fuse_weight(float3 raw,
+                                     float shadowHigh, float shadowPower,
+                                     float highlightLow, float highlightHigh)
+{
+    float rawLuma = max(luma_of(raw), 0.0f);
+    float maxChannel = max(raw.r, max(raw.g, raw.b));
+    float shadow = pow(clamp(rawLuma / max(shadowHigh, 1e-4f), 0.0f, 1.0f), shadowPower);
+    float highlight = 1.0f - smoothstep(highlightLow, highlightHigh, maxChannel);
+    return shadow * highlight;
 }
 
 kernel void luma_fuse(texture2d<float, access::read> e0 [[texture(0)]],
                       texture2d<float, access::read> e1 [[texture(1)]],
                       texture2d<float, access::read> e2 [[texture(2)]],
                       texture2d<float, access::write> dst [[texture(3)]],
-                      constant float &contrastPower [[buffer(0)]],
-                      constant float &saturationPower [[buffer(1)]],
-                      constant float &exposurePower [[buffer(2)]],
-                      constant int2 &offset [[buffer(3)]],
+                      constant float &shadowHigh [[buffer(0)]],
+                      constant float &shadowPower [[buffer(1)]],
+                      constant float &highlightLow [[buffer(2)]],
+                      constant float &highlightHigh [[buffer(3)]],
+                      constant int2 &offset [[buffer(4)]],
+                      constant float3 &gains [[buffer(5)]],
                       uint2 gid [[thread_position_in_grid]])
 {
     if (gid.x >= e0.get_width() || gid.y >= e0.get_height()) { return; }
 
-    float w0 = pow(max(local_contrast(e0, gid), 0.001f), contrastPower)
-             * pow(max(saturation_of(e0, gid), 0.001f), saturationPower)
-             * pow(max(well_exposed(e0.read(gid).rgb), 0.001f), exposurePower);
-    float w1 = pow(max(local_contrast(e1, gid), 0.001f), contrastPower)
-             * pow(max(saturation_of(e1, gid), 0.001f), saturationPower)
-             * pow(max(well_exposed(e1.read(gid).rgb), 0.001f), exposurePower);
-    float w2 = pow(max(local_contrast(e2, gid), 0.001f), contrastPower)
-             * pow(max(saturation_of(e2, gid), 0.001f), saturationPower)
-             * pow(max(well_exposed(e2.read(gid).rgb), 0.001f), exposurePower);
-
+    float3 a0 = e0.read(gid).rgb;
+    float3 a1 = e1.read(gid).rgb;
+    float3 a2 = e2.read(gid).rgb;
+    float w0 = luma_fuse_weight(a0, shadowHigh, shadowPower, highlightLow, highlightHigh);
+    float w1 = luma_fuse_weight(a1, shadowHigh, shadowPower, highlightLow, highlightHigh);
+    float w2 = luma_fuse_weight(a2, shadowHigh, shadowPower, highlightLow, highlightHigh);
+    float3 v0 = a0 * gains.x;
+    float3 v1 = a1 * gains.y;
+    float3 v2 = a2 * gains.z;
     float total = w0 + w1 + w2;
+    // All three frames clipped or crushed: keep the highest radiance any of
+    // them recorded (for a fully clipped bracket that is the darkest frame's
+    // ceiling; for black it is zero).
+    float3 fused = total > 1e-9f
+        ? (v0 * w0 + v1 * w1 + v2 * w2) / total
+        : max(v0, max(v1, v2));
     uint2 target = gid + uint2(uint(offset.x), uint(offset.y));
-    if (total < 1e-5f) {
-        dst.write(float4(e1.read(gid).rgb, 1.0f), target);
-        return;
-    }
-    float3 fused = (e0.read(gid).rgb * w0 + e1.read(gid).rgb * w1 + e2.read(gid).rgb * w2) / total;
     dst.write(float4(fused, 1.0f), target);
 }
 
@@ -308,14 +324,63 @@ kernel void luma_combine(texture2d<float, access::read> a [[texture(0)]],
     dst.write(float4(value, 1.0f), target);
 }
 
-kernel void luma_lighten(texture2d<float, access::read> a [[texture(0)]],
-                         texture2d<float, access::read> b [[texture(1)]],
-                         texture2d<float, access::write> dst [[texture(2)]],
-                         constant int2 &offset [[buffer(0)]],
+// Lighten stack up to seven frames in one pass. Each frame is put in the
+// reference exposure units by its gain. When all gains are equal (a plain
+// lighten stack) the result is the per-channel maximum, as before. In a
+// bracket, among frames that are not clipped the one with the largest raw
+// value wins (it has the finest quantisation); if every frame is clipped the
+// highest normalised radiance is kept.
+kernel void luma_lighten(texture2d<float, access::read> f0 [[texture(0)]],
+                         texture2d<float, access::read> f1 [[texture(1)]],
+                         texture2d<float, access::read> f2 [[texture(2)]],
+                         texture2d<float, access::read> f3 [[texture(3)]],
+                         texture2d<float, access::read> f4 [[texture(4)]],
+                         texture2d<float, access::read> f5 [[texture(5)]],
+                         texture2d<float, access::read> f6 [[texture(6)]],
+                         texture2d<float, access::write> dst [[texture(7)]],
+                         constant int &count [[buffer(0)]],
+                         constant int2 &offset [[buffer(1)]],
+                         constant float *gains [[buffer(2)]],
+                         constant float &highlightHigh [[buffer(3)]],
                          uint2 gid [[thread_position_in_grid]])
 {
-    if (gid.x >= a.get_width() || gid.y >= a.get_height()) { return; }
-    float3 value = max(a.read(gid).rgb, b.read(gid).rgb);
+    if (gid.x >= f0.get_width() || gid.y >= f0.get_height()) { return; }
+
+    float3 best = float3(0.0f);
+    float3 fallback = float3(0.0f);
+    float3 componentMax = float3(0.0f);
+    float bestScore = -1.0f;
+    float fallbackScore = -1.0f;
+    float gainMin = 1e30f;
+    float gainMax = 0.0f;
+    #define LUMA_LIGHTEN_FRAME(i, tex) { \
+        if ((i) < count) { \
+            float3 raw = (tex).read(gid).rgb; \
+            float maxChannel = max(raw.r, max(raw.g, raw.b)); \
+            float g = gains[i]; \
+            float3 normalised = raw * g; \
+            gainMin = min(gainMin, g); \
+            gainMax = max(gainMax, g); \
+            componentMax = max(componentMax, normalised); \
+            if (maxChannel <= highlightHigh) { \
+                float score = luma_of(raw); \
+                if (score > bestScore) { bestScore = score; best = normalised; } \
+            } \
+            float candidate = luma_of(normalised); \
+            if (candidate > fallbackScore) { fallbackScore = candidate; fallback = normalised; } \
+        } \
+    }
+    LUMA_LIGHTEN_FRAME(0, f0)
+    LUMA_LIGHTEN_FRAME(1, f1)
+    LUMA_LIGHTEN_FRAME(2, f2)
+    LUMA_LIGHTEN_FRAME(3, f3)
+    LUMA_LIGHTEN_FRAME(4, f4)
+    LUMA_LIGHTEN_FRAME(5, f5)
+    LUMA_LIGHTEN_FRAME(6, f6)
+    #undef LUMA_LIGHTEN_FRAME
+
+    bool equalExposure = (gainMax - gainMin) < 1e-4f;
+    float3 value = equalExposure ? componentMax : (bestScore >= 0.0f ? best : fallback);
     uint2 target = gid + uint2(uint(offset.x), uint(offset.y));
     dst.write(float4(value, 1.0f), target);
 }
