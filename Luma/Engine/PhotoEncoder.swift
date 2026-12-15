@@ -12,7 +12,7 @@ import UniformTypeIdentifiers
 /// pixels are upright (for example after straightening), 6 when the pixels are
 /// stored in landscape order for a portrait shot that was not turned upright.
 struct PhotoNoteMetadata {
-    var iso: Double
+    var iso: Float
     var exposureSeconds: Double
     var focalLengthMM: Double
     var lensName: String
