@@ -76,11 +76,11 @@ struct CameraPreviewView: UIViewRepresentable {
 /// degrees, and a clear level state. It never touches the saved photo.
 struct LevelIndicator: View {
     var angle: Double
-    /// The caller's gate. The guide is stricter: it calls the frame level at
-    /// half a degree, which is the point where the eye stops seeing a tilt.
-    var isLevel: Bool
 
-    private var level: Bool { isLevel && abs(angle) < 0.5 }
+    /// One rule decides when the frame is level: half a degree, the point
+    /// where the eye stops seeing a tilt. The engine uses its own 0.2 degree
+    /// floor for the decision to straighten; this is the guide, not the plan.
+    private var level: Bool { abs(angle) < 0.5 }
 
     private var reading: String {
         level ? "Level" : String(format: "%.1f°", abs(angle))

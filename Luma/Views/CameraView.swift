@@ -75,7 +75,7 @@ struct CameraView: View {
                 }
 
                 if settings.level, permissions.cameraAllowed {
-                    LevelIndicator(angle: level.roll, isLevel: abs(level.roll) < 1.5)
+                    LevelIndicator(angle: level.roll)
                         .position(x: proxy.size.width / 2, y: proxy.size.height * 0.5)
                         .opacity(chromeVisible ? 0.9 : 0)
                         .allowsHitTesting(false)
