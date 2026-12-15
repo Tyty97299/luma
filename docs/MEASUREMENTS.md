@@ -1,9 +1,9 @@
-# Luma measurements — passes 1 to 9
+# Luma measurements — passes 1 to 10
 
 This file restores the measured record that lived in `docs/COMPILE-AUDIT.md`
 and `docs/ROADMAP.md` through pass 8, before the pass 9 docs rewrite removed the
-tables. Sources: commit `93fe1fe` (the last pre-rewrite docs), plus pass 9 run
-annotations. Every number is from a CI run on `macos-26` with synthetic frames
+tables. Sources: commit `93fe1fe` (the last pre-rewrite docs), plus pass 9 and
+pass 10 run annotations. Every number is from a CI run on `macos-26` with synthetic frames
 on an Apple Paravirtual Metal device and the CoreImage software renderer, unless
 the row says otherwise. No physical iPhone run is in this record.
 
@@ -22,6 +22,9 @@ the row says otherwise. No physical iPhone run is in this record.
 | 8 | 49488174750 | `127b565` | Final green code run; 104 tests; alignment, gyro, CoreImage warp, HEIF save round-trip. |
 | 9 | 49504261250 | `3f2c5a7` | Orientation 16/16; concurrency warnings 42 → 0; 10-bit HEIF. |
 | 9 | 49514042095 | `2760546` | Final green code run; orientation, 10-bit and demosaic guards pass. |
+| 10 | 49566235991 | `de534f1` | Simulator UI green: 3 tests pass, 14 screenshots (iPhone 17e, iOS 26.5). Build 49566235703 green but 3 Luma warnings. |
+| 10 | 49571555527 (build) | `98a6198` | Final build green: 0 Luma warnings (1 tooling notice); unsigned IPA. |
+| 10 | 49571555486 | `98a6198` | Simulator rerun cancelled while queued (~15 min), no step ran; not a pass and not a test failure. |
 
 Linux Swift 6.0.3 also ran `swift test`: 88 cases (83 maths + 3 CPU + 2 pure
 alignment), 0 failures. ImageIO, CoreImage and Metal tests do not exist there.
@@ -292,7 +295,7 @@ frame index 1 even though its rate is above the 12 deg/s limit.
 rasterised into fixed reference frame, rendered through `lumaPlane`, estimated,
 warped back with `FrameAligner.aligned`, compared inside 16 px border: estimated
 shift (4.996, 3.004) px, rotation 0.500°, correlation 0.9999, RMS difference
-1.744/255. Checks y-flip and rotation sign of real CoreImage helper.
+1.744/255. Checks y-flip and rotation sign of the real CoreImage helper.
 
 ### 4. Save round-trip through ImageIO HEIF
 
@@ -342,6 +345,47 @@ decoded them. Survived in final run:
 - **Gallery detail pan:** drag pans zoomed photo by `80 * (scale - 1)` points,
   reset on double tap/zoom out; compiled, not viewed before pass 10.
 
+## Pass 10: simulator UI proof (run 49566235991; build 49571555527)
+
+Simulator: iPhone 17e, iOS 26.5, arm64, macOS 26, Xcode 26.6. Tests tap by
+accessibility identifier or label only; `assertControl` fails if an element is
+outside the window frame or not hittable.
+
+| test | what it reaches | run 49566235991 |
+| --- | --- | --- |
+| `testMainScreens` | permission card, camera chrome, Settings, Calibration, Permissions panel, Compare, Gallery empty | passed 132.470 s |
+| `testCameraDenied` | system alert deny, permission card, camera-denied screen | passed 29.059 s |
+| `testPhotosDenied` | camera allowed, photos deny, Settings Permissions panel | passed 69.702 s |
+
+A simulator rerun on `98a6198` (49571555486) was cancelled while queued after
+about 15 minutes; no step ran, so it neither passed nor failed a test.
+
+- **Screenshots:** 14 of 14 exported in run 49566235991: `00-cold-launch`,
+  `01-launch`, `02-settings`, `03-settings-calibration`,
+  `03b-settings-permissions`, `04-calibration`, `05-calibration-empty`,
+  `06-compare`, `07-compare-empty`, `08-gallery-empty`,
+  `09-camera-denied-card`, `10-camera-denied-empty`,
+  `11-photos-denied-card`, `12-photos-denied-settings`. All 14 were viewed from
+  run 49566235991.
+- **Warnings:** pass 10's `CameraPreviewReference.devicePoint` added 3 Luma
+  concurrency warnings (build run 49566235703: 4 warning lines including 1
+  AppIntents tooling notice). Fixed with `@MainActor` in `98a6198`; build run
+  49571555527 has 0 Luma warning lines (1 tooling notice).
+- **Contrast:** primary buttons use dark text `#1A0D05` on orange; the selected
+  glass segment uses dark text on white; HDR/Night toggles show off when the
+  device cannot support them. Judged by eye; no pixel contrast measurement.
+- **Empty and permission states:** Gallery empty has one Take a photo button;
+  Compare empty names the next step and the test scrolls to the Tuning log;
+  Calibration empty explains the capture buttons above; camera-denied screen
+  hides the camera chrome and shows one Open Settings button; Settings
+  Permissions hides the button when granted and offers Allow or Open Settings.
+- **Not measured:** simulator preview is black (no camera frames); no saved
+  Luma photo exists, so Gallery grid, ShotDetail, Develop again, Compare with
+  two photos and the Gallery pan were not viewed; Intervalometer, Pro controls,
+  photo picker and lower Settings panels were not screenshotted; iOS 26.5
+  simulator does not exercise the pre-iOS 26 material fallback; no physical
+  iPhone run; Swift 6 language mode not attempted.
+
 ## Limits still standing
 
 - No physical iPhone run: capture formats, DNG layouts, sensor colour gains,
@@ -366,4 +410,6 @@ decoded them. Survived in final run:
 - Orientation/10-bit benches call `OrientationMath`, kernels and `PhotoEncoder`
   directly, not full `LumaEngine.develop`.
 - Before pass 10, no simulator or phone UI run had viewed the app, permission
-  flow, Gallery pan or preview.
+  flow, Gallery pan or preview. Pass 10 viewed 14 simulator screens (iPhone
+  17e, iOS 26.5); the Gallery pan, the material fallback and all live camera
+  behaviour still wait for a real photo or a physical iPhone.
