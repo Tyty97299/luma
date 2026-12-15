@@ -71,6 +71,7 @@ final class ShotLibrary: ObservableObject {
               denoise: Double,
               format: OutputFormat,
               keepRaw: Bool,
+              metrics: EngineMetrics? = nil,
               mode: CaptureMode = .photo) async throws -> Shot {
         let identifier = UUID()
         let reference = bundle.frames[min(max(bundle.referenceIndex, 0), bundle.frames.count - 1)]
@@ -116,7 +117,9 @@ final class ShotLibrary: ObservableObject {
                         mergeNote: developed.mergeNote,
                         developMilliseconds: developed.milliseconds,
                         engineSource: developed.sourceNote,
-                        mode: mode == .photo ? nil : mode.rawValue)
+                        mode: mode == .photo ? nil : mode.rawValue,
+                        calibration: nil,
+                        metrics: metrics)
 
         if let localIdentifier = try? await addToPhotoLibrary(file: savedFileURL,
                                                               alternateRaw: isRawOnly ? nil : (format == .rawPlusHeif ? rawURL : nil),

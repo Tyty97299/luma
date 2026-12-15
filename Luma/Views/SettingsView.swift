@@ -140,6 +140,14 @@ struct SettingsView: View {
                 Toggle("Keep RAW to develop again", isOn: $settings.keepRawForReDevelop)
                     .font(.subheadline)
                     .tint(Theme.accent)
+                Divider().background(Theme.hairline)
+                Toggle("Measure every stage", isOn: $settings.measureEngine)
+                    .font(.subheadline)
+                    .tint(Theme.accent)
+                Text("When on, Luma times capture, align, merge, tone, denoise, detail and encode, samples peak memory, and records the thermal state at the start and the end. The numbers go into the photo, into metrics-log.json and into Compare. Off by default.")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -278,6 +286,11 @@ struct SettingsView: View {
                 InfoRow(title: "Preview buffer", value: "\(camera.ringBuffer.count) frames",
                         detail: "\(camera.ringBuffer.storedBytes / 1024) KB")
                 InfoRow(title: "Lens tuning", value: "\(tuning.tunings.count) lens profile\(tuning.tunings.count == 1 ? "" : "s")")
+                if let metrics = library.shots.first?.metrics {
+                    InfoRow(title: "Last measured run",
+                            value: "\(metrics.totalMilliseconds) ms · peak \(metrics.peakMegabytes) MB",
+                            detail: metrics.stageText)
+                }
             }
         }
     }

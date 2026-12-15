@@ -112,9 +112,12 @@ final class LumaSettings: ObservableObject {
     @Published var maxResolution: Bool { didSet { save() } }
     @Published var grid: Bool { didSet { save() } }
     @Published var level: Bool { didSet { save() } }
+    @Published var mirrorFront: Bool { didSet { save() } }
     @Published var timerSeconds: Int { didSet { save() } }
     @Published var showHistogram: Bool { didSet { save() } }
     @Published var keepRawForReDevelop: Bool { didSet { save() } }
+    /// Timings, peak memory and thermal state per shot. Off by default.
+    @Published var measureEngine: Bool { didSet { save() } }
 
     private static let key = "luma.settings.v1"
 
@@ -130,10 +133,11 @@ final class LumaSettings: ObservableObject {
         var maxResolution: Bool
         var grid: Bool
         var level: Bool
-        var mirrorFront: Bool
+        var mirrorFront: Bool?
         var timerSeconds: Int
         var showHistogram: Bool
         var keepRawForReDevelop: Bool
+        var measureEngine: Bool?
     }
 
     init() {
@@ -152,6 +156,7 @@ final class LumaSettings: ObservableObject {
         timerSeconds = 0
         showHistogram = true
         keepRawForReDevelop = true
+        measureEngine = false
 
         guard let data = UserDefaults.standard.data(forKey: LumaSettings.key),
               let stored = try? JSONDecoder().decode(Stored.self, from: data) else { return }
@@ -166,10 +171,11 @@ final class LumaSettings: ObservableObject {
         maxResolution = stored.maxResolution
         grid = stored.grid
         level = stored.level
-        mirrorFront = stored.mirrorFront
+        mirrorFront = stored.mirrorFront ?? true
         timerSeconds = stored.timerSeconds
         showHistogram = stored.showHistogram
         keepRawForReDevelop = stored.keepRawForReDevelop
+        measureEngine = stored.measureEngine ?? false
     }
 
     /// The denoise strength handed to the engine, after the auto rule.
@@ -196,7 +202,8 @@ final class LumaSettings: ObservableObject {
                             mirrorFront: mirrorFront,
                             timerSeconds: timerSeconds,
                             showHistogram: showHistogram,
-                            keepRawForReDevelop: keepRawForReDevelop)
+                            keepRawForReDevelop: keepRawForReDevelop,
+                            measureEngine: measureEngine)
         guard let data = try? JSONEncoder().encode(stored) else { return }
         UserDefaults.standard.set(data, forKey: LumaSettings.key)
     }

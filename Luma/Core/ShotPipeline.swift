@@ -21,6 +21,7 @@ enum ShotPipeline {
         let lensID = camera.currentLensID
         let zoom = camera.currentLensZoom
         let denoise = settings.effectiveDenoise(iso: reference.iso)
+        let measure = settings.measureEngine
         let request = LumaEngine.Request(bundle: bundle,
                                          look: settings.look,
                                          denoise: denoise,
@@ -35,7 +36,8 @@ enum ShotPipeline {
                                          tuning: tuning.tuning(for: lensID, displayZoom: zoom),
                                          calibration: calibration.snapshot(lensID: lensID, iso: reference.iso),
                                          skinProtect: true,
-                                         budget: camera.budget)
+                                         budget: camera.budget,
+                                         measure: measure)
 
         let developed = try await Task.detached(priority: .userInitiated) {
             try LumaEngine.shared.develop(request) { value, text in
@@ -44,6 +46,13 @@ enum ShotPipeline {
                 }
             }
         }.value
+
+        if let metrics = developed.metrics {
+            MetricsLog.append(MetricsLogEntry(mode: bundle.mode.rawValue,
+                                              iso: reference.iso,
+                                              frames: bundle.frames.count,
+                                              metrics: metrics))
+        }
 
         let wantsRaw = settings.outputFormat != .heif && camera.capabilities.hasRaw
         return try await library.save(developed: developed,
@@ -54,6 +63,7 @@ enum ShotPipeline {
                                       denoise: denoise,
                                       format: wantsRaw ? settings.outputFormat : .heif,
                                       keepRaw: settings.keepRawForReDevelop,
+                                      metrics: developed.metrics,
                                       mode: bundle.mode)
     }
 }
