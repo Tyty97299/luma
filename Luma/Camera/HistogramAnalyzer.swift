@@ -101,8 +101,6 @@ final class HistogramAnalyzer: NSObject, AVCaptureVideoDataOutputSampleBufferDel
                                        width: width,
                                        height: height,
                                        stride: stride,
-                                       stepX: stepX,
-                                       stepY: stepY,
                                        mode: mode) {
                 DispatchQueue.main.async { [weak self] in
                     self?.onOverlay?(image)
@@ -116,12 +114,17 @@ final class HistogramAnalyzer: NSObject, AVCaptureVideoDataOutputSampleBufferDel
                              width: Int,
                              height: Int,
                              stride: Int,
-                             stepX: Int,
-                             stepY: Int,
                              mode: CinemaOverlay) -> CGImage? {
         let outWidth = 96
         let outHeight = 72
         var bytes = [UInt8](repeating: 0, count: outWidth * outHeight * 4)
+
+        // Luminance of one cell of the 96x72 grid, mapped back to the preview.
+        func cellLuma(_ cx: Int, _ cy: Int) -> Float {
+            let sx = min(width - 1, max(0, cx) * width / outWidth)
+            let sy = min(height - 1, max(0, cy) * height / outHeight)
+            return lumaAt(pixels, stride, sx, sy)
+        }
 
         for outY in 0..<outHeight {
             let sourceY = min(height - 1, outY * height / outHeight)
@@ -139,15 +142,10 @@ final class HistogramAnalyzer: NSObject, AVCaptureVideoDataOutputSampleBufferDel
                 case .off:
                     break
                 case .peaking:
-                    let leftX = max(0, sourceX - stepX)
-                    let rightX = min(width - 1, sourceX + stepX)
-                    let upY = max(0, sourceY - stepY)
-                    let downY = min(height - 1, sourceY + stepY)
-                    let left = lumaAt(pixels, stride, leftX, sourceY)
-                    let right = lumaAt(pixels, stride, rightX, sourceY)
-                    let up = lumaAt(pixels, stride, sourceX, upY)
-                    let down = lumaAt(pixels, stride, sourceX, downY)
-                    let gradient = abs(right - left) + abs(down - up)
+                    // Compare neighbouring cells of the overlay grid, so the
+                    // test runs at the scale the outline is drawn at.
+                    let gradient = abs(cellLuma(outX + 1, outY) - cellLuma(outX - 1, outY))
+                        + abs(cellLuma(outX, outY + 1) - cellLuma(outX, outY - 1))
                     if gradient > 0.16 {
                         colour = (255, 40, 40, 235)
                     }

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Every photo Luma saved, with EXIF, re-develop, share and delete.
 struct GalleryView: View {
@@ -204,6 +205,13 @@ struct ShotDetailView: View {
                 InfoRow(title: "Look", value: (Look(rawValue: shot.look) ?? .standard).title)
                 InfoRow(title: "Frames merged", value: "\(shot.frameCount)", detail: shot.mergeNote ?? "Single frame")
                 InfoRow(title: "Engine time", value: "\(shot.developMilliseconds) ms")
+                if let metrics = shot.metrics {
+                    InfoRow(title: "Measured run",
+                            value: "\(metrics.totalMilliseconds) ms · peak \(metrics.peakMegabytes) MB",
+                            detail: metrics.stageText)
+                    InfoRow(title: "Thermal", value: "\(metrics.thermalStart) → \(metrics.thermalEnd)",
+                            detail: metrics.droppedFrames > 0 ? "\(metrics.droppedFrames) frame(s) dropped" : "no frames dropped")
+                }
                 InfoRow(title: "Source", value: shot.engineSource, valueIsLong: true)
                 InfoRow(title: "Size", value: bytesText)
             }
