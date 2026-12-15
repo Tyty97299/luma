@@ -53,6 +53,7 @@ kernel void luma_demosaic(texture2d<uint, access::read> raw [[texture(0)]],
                           constant float &white [[buffer(2)]],
                           constant float3 &wb [[buffer(3)]],
                           constant float &biasStrength [[buffer(4)]],
+                          constant float3x3 &cameraToP3 [[buffer(5)]],
                           uint2 gid [[thread_position_in_grid]])
 {
     const uint width = raw.get_width();
@@ -96,7 +97,10 @@ kernel void luma_demosaic(texture2d<uint, access::read> raw [[texture(0)]],
 
     #undef RAW_AT
 
+    // White balance first, then the DNG colour matrix: camera native RGB to
+    // linear Display P3. Without this the own path would be the wrong colour.
     rgb = max(rgb, 0.0f) * wb;
+    rgb = max(cameraToP3 * rgb, 0.0f);
     dst.write(float4(rgb, 1.0f), gid);
 }
 
@@ -343,6 +347,7 @@ static inline float luma_skin_mask(float3 c) {
 
 kernel void luma_tonemap(texture2d<float, access::read> src [[texture(0)]],
                          texture2d<float, access::write> dst [[texture(1)]],
+                         texture2d<float, access::sample> faceMask [[texture(2)]],
                          constant float &exposure [[buffer(0)]],
                          constant float &contrast [[buffer(1)]],
                          constant float &shadowLift [[buffer(2)]],
@@ -350,6 +355,7 @@ kernel void luma_tonemap(texture2d<float, access::read> src [[texture(0)]],
                          constant float &skyLift [[buffer(4)]],
                          constant float &foliageLift [[buffer(5)]],
                          constant float &skinProtect [[buffer(6)]],
+                         constant float &faceProtect [[buffer(7)]],
                          uint2 gid [[thread_position_in_grid]])
 {
     if (gid.x >= src.get_width() || gid.y >= src.get_height()) { return; }
@@ -376,6 +382,13 @@ kernel void luma_tonemap(texture2d<float, access::read> src [[texture(0)]],
     encoded += skyLift * 0.05f * sky * float3(0.55f, 0.75f, 1.0f);
     encoded += foliageLift * 0.04f * foliage * float3(0.35f, 1.0f, 0.45f);
     encoded = mix(encoded, float3(luma), clamp(skinProtect, 0.0f, 1.0f) * skin * 0.20f);
+
+    // Night Portrait: a detected face gets a gentle lift and stronger skin
+    // protection. The mask is built from face bounds, never from a face model.
+    float2 uv = (float2(gid) + 0.5f) / float2(src.get_width(), src.get_height());
+    float face = clamp(faceMask.sample(lumaLinear, uv).r, 0.0f, 1.0f) * clamp(faceProtect, 0.0f, 1.0f);
+    encoded = mix(encoded, encoded * 1.05f + 0.010f, face);
+    encoded = mix(encoded, float3(luma_of(encoded)), face * 0.12f);
     encoded.r = min(encoded.r, luma + 0.22f);
 
     dst.write(float4(clamp(encoded, 0.0f, 1.0f), 1.0f), gid);

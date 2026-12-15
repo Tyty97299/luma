@@ -13,6 +13,10 @@ struct BayerFrame {
     /// AsShotNeutral, normalised so green is 1.
     var neutral: (Float, Float, Float)
     var bitsPerSample: Int
+    /// Camera native RGB to linear Display P3, row-major, from ColorMatrix1.
+    /// Identity when the file has no matrix, and `hasColorMatrix` says so.
+    var cameraToP3: [Float]
+    var hasColorMatrix: Bool
 }
 
 /// A small TIFF/DNG reader for the uncompressed Bayer frame.
@@ -141,10 +145,23 @@ enum DNGReader {
 
         var neutral: (Float, Float, Float) = (1, 1, 1)
         if let entry = raw[50728] {
-            let levels = values(data, entry: entry, little: little).map { Float($0) }
-            if levels.count >= 3, levels[0] > 0, levels[1] > 0, levels[2] > 0 {
-                let green = levels[1]
-                neutral = (green / levels[0], 1, green / levels[2])
+            let values = values(data, entry: entry, little: little).map { Float($0) }
+            if values.count >= 3, values[0] > 0, values[1] > 0, values[2] > 0 {
+                let green = values[1]
+                neutral = (green / values[0], 1, green / values[2])
+            }
+        }
+
+        // The colour matrix is what makes the own demosaic correct. Without it
+        // camera native RGB is not P3, and tagging it as P3 would be a lie.
+        var cameraToP3: [Float] = [1, 0, 0, 0, 1, 0, 0, 0, 1]
+        var hasColorMatrix = false
+        if let entry = raw[50721] {
+            let matrix = values(data, entry: entry, little: little)
+            let illuminant = Int(values(data, entry: raw[50778], little: little).first ?? 21)
+            if matrix.count >= 9, let converted = colorMatrixToP3(matrix, illuminant: illuminant) {
+                cameraToP3 = converted
+                hasColorMatrix = true
             }
         }
 
@@ -198,7 +215,56 @@ enum DNGReader {
                           black: black,
                           white: max(white, 1),
                           neutral: neutral,
-                          bitsPerSample: bits)
+                          bitsPerSample: bits,
+                          cameraToP3: cameraToP3,
+                          hasColorMatrix: hasColorMatrix)
+    }
+
+    // MARK: - Colour
+
+    /// XYZ (D65) to linear Display P3.
+    private static let xyzToP3: [[Double]] = [
+        [2.493496911941425, -0.9313836179191239, -0.40271078445071684],
+        [-0.8294889695615747, 1.7626640603183463, 0.023624685841943577],
+        [0.03584583024378447, -0.07617238926804182, 0.9568845240076872]
+    ]
+
+    /// Bradford adaptation from D50 to D65.
+    private static let d50ToD65: [[Double]] = [
+        [0.9555766, -0.0230393, 0.0631636],
+        [-0.0282895, 1.0099416, 0.0210077],
+        [0.0122982, -0.0204830, 1.3299098]
+    ]
+
+    /// ColorMatrix1 maps camera RGB to XYZ under illuminant 1. Fold it with the
+    /// adaptation and the P3 matrix so the demosaic can apply one 3x3.
+    private static func colorMatrixToP3(_ values: [Double], illuminant: Int) -> [Float]? {
+        guard values.count >= 9 else { return nil }
+        let cameraToXYZ = [[values[0], values[1], values[2]],
+                           [values[3], values[4], values[5]],
+                           [values[6], values[7], values[8]]]
+        let adaptation = illuminant == 23 ? d50ToD65 : identity
+        let combined = multiply(xyzToP3, multiply(adaptation, cameraToXYZ))
+        let flat = combined.flatMap { $0 }
+        guard flat.count == 9, flat.allSatisfy({ $0.isFinite }) else { return nil }
+        // A matrix that maps neutral to near black would ruin the photo.
+        let rowSums = combined.map { $0.reduce(0, +) }
+        guard rowSums.allSatisfy({ abs($0) > 0.05 }) else { return nil }
+        return flat.map { Float($0) }
+    }
+
+    private static let identity: [[Double]] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+
+    private static func multiply(_ a: [[Double]], _ b: [[Double]]) -> [[Double]] {
+        var result = [[Double]](repeating: [0, 0, 0], count: 3)
+        for row in 0..<3 {
+            for column in 0..<3 {
+                result[row][column] = a[row][0] * b[0][column]
+                    + a[row][1] * b[1][column]
+                    + a[row][2] * b[2][column]
+            }
+        }
+        return result
     }
 
     // MARK: - TIFF
@@ -257,10 +323,7 @@ enum DNGReader {
                 return denominator == 0 ? 0 : Double(numerator) / Double(denominator)
             }
         case 11:
-            return (0..<entry.count).map { index in
-                let value = Float(bitPattern: u32(data, base + index * 4, little))
-                return value.isFinite ? Double(value) : 0
-            }
+            return (0..<entry.count).map { Float(bitPattern: u32(data, base + $0 * 4, little)).isFinite ? Double(Float(bitPattern: u32(data, base + $0 * 4, little))) : 0 }
         case 12:
             return (0..<entry.count).map { index in
                 let low = UInt64(u32(data, base + index * 8, little))
