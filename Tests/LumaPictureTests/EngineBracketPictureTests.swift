@@ -36,11 +36,15 @@ extension EnginePictureTests {
                                 device: MTLDevice) throws -> String {
         var lines: [String] = [note, ""]
 
-        // The engine derives each frame's gain from shutter and ISO: for -2, 0
-        // and +2 EV against the base frame this is 4, 1 and 0.25.
-        let gains = [-2.0, 0.0, 2.0].map { ev in
-            PhotoTuning.exposureGain(seconds: (1.0 / 60.0) * pow(2.0, ev), iso: 100,
-                                     referenceSeconds: 1.0 / 60.0, referenceISO: 100)
+        // The gains come from the app's own Bright Night ladder, not a
+        // hand-written list: three steps at -2, 0 and +2 EV (shutter x1/4, x1,
+        // x4, equal ISO), so PhotoTuning.exposureGain reads 4, 1 and 0.25.
+        let steps = CaptureMode.brightNight.steps(baseSeconds: 1.0 / 60.0, iso: 100,
+                                                  minSeconds: 1.0 / 8000.0, maxSeconds: 4.0)
+        XCTAssertEqual(steps.count, 3)
+        let gains = steps.map { step in
+            PhotoTuning.exposureGain(seconds: step.seconds, iso: step.iso,
+                                     referenceSeconds: steps[1].seconds, referenceISO: steps[1].iso)
         }
 
         // Highlight headroom: scene 1.6 linear. The base frame clips at 1.0.
@@ -48,6 +52,13 @@ extension EnginePictureTests {
         let highlightOut = try kernel(bracketFrames(highlightScene), gains, device)
         let highlight = luma(highlightOut.pixels[4 * 8 + 4])
         let highlightStops = highlight > 0 ? log2(Double(highlight)) : -99.0
+
+        // Ceiling: scene 4.0 linear clips all three frames; the fallback keeps
+        // the darkest frame's ceiling (4.0 in base units, +2 stops).
+        let ceilingScene = Plane.flat(width: 8, height: 8, Pixel(4.0, 4.0, 4.0))
+        let ceilingOut = try kernel(bracketFrames(ceilingScene), gains, device)
+        let ceiling = luma(ceilingOut.pixels[4 * 8 + 4])
+        let ceilingStops = ceiling > 0 ? log2(Double(ceiling)) : -99.0
 
         // A second patch just above the bright frame's clip point (0.25).
         let midScene = Plane.flat(width: 8, height: 8, Pixel(0.5, 0.5, 0.5))
@@ -125,16 +136,18 @@ extension EnginePictureTests {
         let blockSeam = (blockOutMeans.right - blockOutMeans.left) - (blockTruth.right - blockTruth.left)
 
         lines.append(String(format: "Highlight: scene 1.6 linear (base frame clips at 1.0) -> %.3f linear, %+.2f stop above the base clip point. Scene 0.5 -> %.3f.", highlight, highlightStops, mid))
+        lines.append(String(format: "Ceiling: scene 4.0 linear (all three frames clip; fallback keeps the darkest frame's ceiling) -> %.3f linear, %+.2f stops above the base clip point.", ceiling, ceilingStops))
         lines.append(String(format: "Shadows: scene 0.0005 -> %.5f (%+.0f%% against truth); 12-step dark ramp (0.000157 to 0.002, half-stop steps): nonzero %d/12 (base frame %d/12), within 25%% %d/12 (base frame %d/12).", dark, darkPercent, rampNonzero, baseNonzero, rampWithin, baseWithin))
         lines.append(String(format: "Neutral grey 0.18: output %.2f/%.2f/%.2f on 8-bit levels, channel spread %.3f levels, luma error %+.2f%%.", grey.x * 255, grey.y * 255, grey.z * 255, greySpread, greyError))
         lines.append(String(format: "Smooth 7-stop gradient (256 px, 0.02 to 2.56): display error mean %.2f, max %.2f levels; seam = max excess adjacent step %+.2f levels.", gradientMean, gradientMax, gradientSeam))
         lines.append(String(format: "Frame seam (flat 1.6 next to a texture at 1.6 +/- 20%%): mean right-minus-left level differs from truth by %+.2f levels.", blockSeam))
         let passed = highlight > 1.55 && abs(mid - 0.5) < 0.01 && abs(darkPercent) < 30
+            && ceiling > 3.9 && abs(ceiling - 4.0) < 0.05
             && rampNonzero == 12 && rampWithin >= 10 && rampNonzero > baseNonzero
             && greySpread < 0.1 && abs(greyError) < 0.5
             && gradientMean < 0.5 && abs(gradientSeam) < 1.0 && abs(blockSeam) < 1.0
         lines.append("")
-        lines.append("verdict: \(passed ? "pass" : "check") (guards: highlight > 1.55 linear, 0.5 within 0.01, dark within 30%, dark ramp 12/12 nonzero and at least 10/12 within 25%, grey spread < 0.1 level and error < 0.5%, gradient error mean < 0.5 level, seam within 1 level)")
+        lines.append("verdict: \(passed ? "pass" : "check") (guards: highlight > 1.55 linear at scene 1.6 and ceiling 4.0 +/- 0.05 linear at scene 4.0, 0.5 within 0.01, dark within 30%, dark ramp 12/12 nonzero and at least 10/12 within 25%, grey spread < 0.1 level and error < 0.5%, gradient error mean < 0.5 level, seam within 1 level)")
         XCTAssertTrue(passed, "\(title) numbers outside the guarded bounds")
         return lines.joined(separator: "\n")
     }
@@ -142,19 +155,57 @@ extension EnginePictureTests {
     func testExposureFusionOnSyntheticBracket() throws {
         let (device, _) = try requireGPU()
         let text = try bracketSection(title: "Exposure fusion",
-                                      note: "`luma_fuse` with the engine's arguments (PhotoTuning.bracket(): shadowHigh 0.08, shadowPower 3, highlightLow 0.92, highlightHigh 0.995; gains 4, 1, 0.25 from PhotoTuning.exposureGain) on three frames of one neutral scene at -2, 0 and +2 EV (10-bit quantised, clipped to [0, 1]). Weights come from the raw frames; the blend adds gain-normalised radiance. Output is read in the base frame's exposure units; display levels use ColorScience.filmic.",
+                                      note: "`luma_fuse` with the engine's arguments (PhotoTuning.bracket(): shadowHigh 0.08, shadowPower 3, highlightLow 0.92, highlightHigh 0.995; gains 4, 1, 0.25 from PhotoTuning.exposureGain, driven by the app's Bright Night ladder) on three frames of one neutral scene at -2, 0 and +2 EV (10-bit quantised, clipped to [0, 1]). Weights come from the raw frames; the blend adds gain-normalised radiance. Output is read in the base frame's exposure units; display levels use ColorScience.filmic.",
                                       kernel: { frames, gains, device in try self.fuseKernel(frames, gains: gains, device: device) },
                                       device: device)
         PictureReport.section("Exposure fusion", text)
     }
 
+    /// Long Exposure uses seven equal-exposure frames. In that case the kernel
+    /// must take the per-channel maximum across frames (not the mean, and not
+    /// one luma-winning frame). Each frame has a colour peak whose channels
+    /// peak in different frames, so the expected per-channel maximum mixes
+    /// frames and a luma-winner branch would lose it.
+    private func lightenEqualGainSection(device: MTLDevice) throws -> (text: String, worst: Float) {
+        let width = 32, height = 8
+        var frames: [Plane] = []
+        for index in 0..<7 {
+            let frame = Plane(width: width, height: height) { x, _ in
+                if x == index * 4 + 1 {
+                    return Pixel(0.10 + 0.08 * Float(index),
+                                 0.90 - 0.07 * Float(index),
+                                 0.30 + 0.05 * Float(index))
+                }
+                let base: Float = 0.04 + 0.01 * Float(index)
+                return Pixel(base, base, base)
+            }
+            frames.append(frame)
+        }
+        let output = try lightenKernel(frames, gains: [Float](repeating: 1, count: 7), device: device)
+        var worst: Float = 0
+        for index in 0..<(width * height) {
+            var expected = Pixel.zero
+            for frame in frames {
+                let pixel = frame.pixels[index]
+                expected = Pixel(max(expected.x, pixel.x), max(expected.y, pixel.y), max(expected.z, pixel.z))
+            }
+            let got = output.pixels[index]
+            worst = max(worst, abs(got.x - expected.x), abs(got.y - expected.y), abs(got.z - expected.z))
+        }
+        let text = String(format: "Equal-exposure lighten (Long Exposure path: seven frames, gains all 1, 32 x 8 with colour peaks that mix across frames): output equals the pixel-wise per-channel maximum, worst channel error %.4f (Float16 texture; a luma-winner branch would drop the mixed peak).", worst)
+        XCTAssertLessThan(worst, 0.002, "seven equal-exposure frames must give the per-channel maximum")
+        return (text, worst)
+    }
+
     func testLightenOnSyntheticBracket() throws {
         let (device, _) = try requireGPU()
         let text = try bracketSection(title: "Lighten",
-                                      note: "`luma_lighten` in one pass (PhotoTuning.bracket().highlightHigh 0.995; gains 4, 1, 0.25 from PhotoTuning.exposureGain) on the same three-frame bracket (-2, 0 and +2 EV, 10-bit quantised, clipped to [0, 1]). Among frames with max channel <= highlightHigh the one with the largest raw luma wins (finest quantisation); all clipped falls back to the highest normalised radiance; equal gains keep the per-channel maximum. Output is read in the base frame's exposure units; display levels use ColorScience.filmic.",
+                                      note: "`luma_lighten` in one pass (PhotoTuning.bracket().highlightHigh 0.995; gains 4, 1, 0.25 from PhotoTuning.exposureGain, driven by the app's Bright Night ladder) on the same three-frame bracket (-2, 0 and +2 EV, 10-bit quantised, clipped to [0, 1]). Among frames with max channel <= highlightHigh the one with the largest raw luma wins (finest quantisation); all clipped falls back to the highest normalised radiance; equal gains keep the per-channel maximum. Output is read in the base frame's exposure units; display levels use ColorScience.filmic.",
                                       kernel: { frames, gains, device in try self.lightenKernel(frames, gains: gains, device: device) },
                                       device: device)
-        PictureReport.section("Lighten", text)
+        let equal = try lightenEqualGainSection(device: device)
+        let verdict = equal.worst < 0.002 ? "pass" : "check"
+        PictureReport.section("Lighten", text + "\n\n" + equal.text + "\nverdict: \(verdict) (equal-gain branch guard: worst error < 0.002)")
     }
 }
 #endif
