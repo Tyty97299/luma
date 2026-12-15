@@ -60,6 +60,8 @@ final class CameraController: ObservableObject {
     @Published private(set) var budget = DeviceBudget()
     @Published private(set) var latestMotion: MotionSample?
     @Published private(set) var shutterLagMilliseconds: Int?
+    /// How old the newest buffered preview frame was at the press.
+    @Published private(set) var prePressAgeMilliseconds: Int?
 
     // Live camera values, read from the device itself.
     @Published private(set) var liveISO: Float = 0
@@ -591,7 +593,7 @@ final class CameraController: ObservableObject {
                                   maxSeconds: format.maxExposureDuration.seconds)
         let steps = Array(allSteps.prefix(count))
         let wantRaw = useRaw && photoOutput.availableRawPhotoPixelFormatTypes.isEmpty == false
-        let referenceIndex = mode.merge == .fuse ? min(1, steps.count - 1) : 0
+        var referenceIndex = mode.merge == .fuse ? min(1, steps.count - 1) : 0
 
         // A bracket must not drift: hold focus and white balance while it runs.
         if steps.count > 1, let deviceError = prepareForBracket(device: device) {
@@ -604,6 +606,7 @@ final class CameraController: ObservableObject {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
         let pressTime = MotionSampler.now()
+        let prePress = ringBuffer.latest()
         var firstFrameTime: TimeInterval?
 
         for (index, step) in steps.enumerated() {
@@ -646,9 +649,32 @@ final class CameraController: ObservableObject {
 
         guard frames.isEmpty == false else { throw CaptureError.emptyFrame }
 
+        // The gyro decides which frames were steady. A frame that moved hard is
+        // dropped before the merge, but the reference frame always stays.
+        let capturedCount = frames.count
+        if frames.count > 1 {
+            var kept: [CapturedFrame] = []
+            var newReference = 0
+            for (index, frame) in frames.enumerated() {
+                let isReference = index == referenceIndex
+                if isReference || frame.motionScore < 12 {
+                    if isReference { newReference = kept.count }
+                    kept.append(frame)
+                }
+            }
+            if kept.isEmpty == false, kept.count != frames.count {
+                frames = kept
+                referenceIndex = min(newReference, frames.count - 1)
+            }
+        }
+
         if let firstFrameTime {
             let lag = Int((firstFrameTime - pressTime) * 1000)
             await MainActor.run { self.shutterLagMilliseconds = lag }
+        }
+        if let prePress {
+            let age = max(0, Int((pressTime - prePress.timestamp) * 1000))
+            await MainActor.run { self.prePressAgeMilliseconds = age }
         }
         if let latest = motionSampler.latest() {
             await MainActor.run { self.latestMotion = latest }
@@ -656,7 +682,11 @@ final class CameraController: ObservableObject {
 
         let note: String?
         if frames.count > 1 {
-            note = "\(frames.count) frames · \(Format.shutter(steps[0].seconds)) · \(mode.durationText(baseSeconds: base))"
+            var text = "\(frames.count) frames · \(Format.shutter(steps[0].seconds)) · \(mode.durationText(baseSeconds: base, frames: frames.count))"
+            if capturedCount > frames.count {
+                text += " · \(capturedCount - frames.count) dropped for motion"
+            }
+            note = text
         } else {
             note = nil
         }
