@@ -83,7 +83,7 @@ final class LumaEngine {
             kernelReport = "No Metal device."
             return nil
         }
-        guard let library = try? device.makeDefaultLibrary() else {
+        guard let library = device.makeDefaultLibrary() else {
             kernelReport = "default.metallib is not in the app bundle."
             NSLog("Luma engine: %@", kernelReport ?? "")
             return nil
@@ -286,15 +286,15 @@ final class LumaEngine {
             sourceNote = "\(sourceNote) · \(mergeNote ?? "")"
         }
 
-        // The horizon: one rotation of the merged frame, then the largest
-        // upright crop. The flat field already ran in sensor space, where its
-        // map belongs, and every frame is upright here, so this is the only
-        // rotation and the EXIF orientation stays 1.
+        // The horizon: one decision for the plan and the note. The flat field
+        // already ran in sensor space, where its map belongs, and every frame is
+        // upright here, so this is the only rotation and EXIF orientation stays 1.
         var straightenNote: String?
-        if let plan = GeometryMath.straightenPlan(rollDegrees: bundle.rollDegrees,
-                                                  width: Int(reference.extent.width.rounded()),
-                                                  height: Int(reference.extent.height.rounded()),
-                                                  enabled: request.straightenHorizon) {
+        let straighten = GeometryMath.straightenDecision(rollDegrees: bundle.rollDegrees,
+                                                         width: Int(reference.extent.width.rounded()),
+                                                         height: Int(reference.extent.height.rounded()),
+                                                         enabled: request.straightenHorizon)
+        if let plan = straighten.plan {
             stage(0.46, "Straightening horizon")
             let radians = plan.rotationDegrees * .pi / 180
             let rotated = reference.transformed(by: CGAffineTransform(rotationAngle: CGFloat(radians)))
@@ -305,12 +305,14 @@ final class LumaEngine {
                               height: CGFloat(plan.height))
             reference = rotated.cropped(to: rect)
                 .transformed(by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
-            straightenNote = String(format: "straightened %.1f°", abs(bundle.rollDegrees))
+            straightenNote = straighten.note(rollDegrees: bundle.rollDegrees)
             sourceNote += " · \(straightenNote ?? "")"
         }
         if request.measure {
             sourceNote += String(format: " · roll %.1f°", bundle.rollDegrees)
-            if straightenNote == nil { sourceNote += " · not straightened" }
+            if straightenNote == nil {
+                sourceNote += " · \(straighten.note(rollDegrees: bundle.rollDegrees))"
+            }
         }
 
         stage(0.50, "White balance")
