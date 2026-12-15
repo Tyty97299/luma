@@ -1,28 +1,62 @@
-# Compile audit — v1.0.x, pass 2
+# Compile audit — v1.0.x, pass 3
 
-This is a static audit. **It does not prove that the app compiles.** No Swift
-compiler, Metal compiler, iOS SDK or iPhone was available in the workspace where
-this was written, so every "checked" line below means the code was read against
-the documented API and against the other files in the repo. It does not mean the
-compiler accepted it.
+**The app compiles and the maths tests pass in CI.** Run 49439147868 (commit
+`02aa01e`, `macos-26`, Xcode 26.6, iOS SDK 26.5) built the app for a generic iOS
+device, compiled the Metal kernels into `default.metallib`, packed the unsigned
+IPA and uploaded it. The same run passed all 42 XCTest cases. Run 49441052154
+repeated it on a push to main with the stricter test guard. The static audit
+below is kept because it records what was checked by reading, and what the
+compiler later confirmed or contradicted.
 
-## What could not be verified here
+## CI results
 
-- `swiftc`/`xcodebuild`: no Swift toolchain and no Xcode in the workspace.
-- The Metal compiler and pipeline creation: `xcrun metal`, `MTLDevice` and
-  `makeComputePipelineState` need the SDK and a GPU. Kernel names, argument
-  indices and types were checked by hand against the Swift call sites; the
-  shaders were not compiled.
-- iOS 18/26 SDK availability, deprecations and the exact `CIRAWFilter` property
-  set: read against the public headers, not compiled.
-- Actor-isolation and `Sendable` errors under the Swift 6 language mode: the
-  project is on Swift 5 with `SWIFT_STRICT_CONCURRENCY = minimal`, so the
-  remaining cross-actor captures are warnings, not errors. They were not
-  compiled even as warnings.
-- Runtime behaviour: camera formats, DNG layouts, thermal thresholds, the actual
-  colour of a real iPhone DNG, and whether any kernel is fast enough.
-- `swift test`: the package and tests are in the repo and wired into CI, but
-  they were never run here (no toolchain). CI runs them on `macos-26`.
+| Run | Commit | Event | Result | Notes |
+| --- | --- | --- | --- | --- |
+| 49439147868 | 02aa01e | dispatch | success | first real compile; 42 tests; IPA artifact |
+| 49441052154 | 904781a | push to main | success | tests guarded against zero cases |
+| 49442089901 | 9419768 | push to main | see the run | 55 tests; geometry maths |
+
+### The one real CI error
+
+- Error: every run before `02aa01e` failed with **zero jobs**. The API said
+  `Workflow does not have 'workflow_dispatch' trigger`; the run page showed no
+  job at all.
+- Cause: `.github/workflows/build-ipa.yml` had
+  `run: echo "Dry run: the IPA is an artifact only. ..."`. A plain YAML scalar
+  cannot contain `: `, so the file did not parse. `actionlint` reported
+  `could not parse as YAML: mapping values are not allowed in this context`.
+  GitHub kept the last definition it could parse, which is why pushes to main
+  still created empty failed runs.
+- Change: the step uses a block scalar (`run: |`). The workflow now also runs
+  on pushes to main, publishes only on a `v*` tag or `publish = true`, runs
+  `swift test` without `--parallel` so the XCTest count is in the log, fails if
+  no test case ran, and writes warnings to the run summary and as annotations.
+
+### What CI proved
+
+- `swiftc` accepts every Swift file in the app target, against the iOS 26.5 SDK
+  with an iOS 18 deployment target. No compile error was found on the first
+  real run.
+- The Metal compiler accepts `Shaders.metal`; `default.metallib` is in the
+  bundle (the packaging step tests for it).
+- All 42 XCTest cases pass on macOS 26 (arm64), and all 55 pass on Linux with
+  Swift 6.0.3.
+- `Info.plist` in the built bundle carries the camera and photo library strings.
+- The unsigned IPA is produced and larger than 100 kB.
+
+## What CI still cannot verify
+
+- Runtime behaviour on a phone: camera formats, DNG layouts, the colour of a
+  real iPhone DNG, thermal thresholds, memory pressure, and whether any kernel
+  is fast enough.
+- Metal pipeline creation at runtime. The shaders compile, but
+  `makeComputePipelineState` has never run.
+- The visual result of any stage. A build says nothing about the picture.
+- Swift 6 language mode. The project uses Swift 5 with minimal strict
+  concurrency, so cross-actor captures are warnings, not errors. The warning
+  list is surfaced by CI as annotations, not fixed.
+- Whether the straightening maths matches the sensor's idea of "level". The
+  angle convention is tested; the sign in the image is not yet seen on a photo.
 
 ## Method
 
@@ -39,7 +73,7 @@ compiler accepted it.
    that `Tools/tiling_check.py` still proves the tile plan under 512 MB.
 5. New maths was duplicated in Python to check that every test's expected value
    matches the formula it is testing (white balance, filmic curve, noise fit,
-   tile plan, Laplacian, colour matrices, exposure ladders).
+   tile plan, Laplacian, colour matrices, exposure ladders, horizon crop).
 
 ## Files
 
@@ -60,7 +94,7 @@ compiler accepted it.
   tile reads, crop and black/white handling unchanged.
 - `Luma/Engine/Shaders.metal` — read in full. 13 kernels, indices matched to
   every Swift `setTexture`/`setBytes`. Tonemap red clamp now uses the final luma.
-  Cannot be compiled here.
+  Compiled by CI into `default.metallib`.
 - `Luma/Engine/RawDeveloper.swift` — read in full. White balance now delegates to
   `ColorScience`; every Apple adjustment stays at zero.
 - `Luma/Engine/FrameAligner.swift` — read in full. 192-pixel plane, normalised
@@ -81,6 +115,9 @@ compiler accepted it.
   and the sigma range handed to the denoise kernel. Foundation only.
 - `Luma/Engine/SharpnessMath.swift` — new. Laplacian variance with guards for
   short or tiny planes.
+- `Luma/Engine/GeometryMath.swift` — new. Roll from the gravity vector, the
+  straighten threshold, and the largest upright crop for a rotation. Foundation
+  only; 13 tests. Not yet wired into capture or the engine.
 - `Luma/Engine/EngineMetrics.swift` — new. `StageTiming`, `EngineMetrics`,
   `DeviceProbe` (`mach_task_basic_info`, thermal state), `MetricsLog`
   (`Application Support/Luma/metrics-log.json`, last 50) and `MetricsRecorder`.
@@ -181,8 +218,14 @@ compiler accepted it.
 - Memory is sampled per stage, not continuously, so a short spike inside a stage
   can be missed. The peak is a real reading, not a guaranteed maximum.
 
-## Checks that did run here
+## Checks that ran
 
+- CI run 49439147868: `swift test` (42 cases), `xcodebuild` Release for
+  `generic/platform=iOS` with Xcode 26.6 and the iOS 26.5 SDK, `default.metallib`
+  in the bundle, IPA packed and uploaded.
+- CI run 49441052154: the same, on a push to main, with the zero-test guard.
+- Linux Swift 6.0.3: `swift test` — 55 cases, 0 failures (42 before the geometry
+  tests, 55 after).
 - `python3 Tools/tiling_check.py`: 12 MP x 5 = 64.0 MB, 12 MP x 7 = 80.0 MB,
   48 MP x 3 = 48.0 MB, 48 MP x 7 = 80.0 MB, all under 512 MB.
 - 13 kernels in `Shaders.metal`, 13 pipeline names in Swift, no missing name.
@@ -191,4 +234,5 @@ compiler accepted it.
 - Test expectations were recomputed in Python from the same formulas: WB
   6500 K = (0.99651, 1, 1.01627), 3000 K = (0.69490, 1, 1.61212), filmic(0.18)
   = 0.5190, noise fit intercept 0.02 / slope 0.03, tile peaks as above,
-  checkerboard 16.0 vs ramp ~0.0, D50 camera neutral maps to (1, 1, 1).
+  checkerboard 16.0 vs ramp ~0.0, D50 camera neutral maps to (1, 1, 1),
+  square at 45 degrees keeps 707 of 1000 pixels.

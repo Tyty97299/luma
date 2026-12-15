@@ -19,7 +19,7 @@ manual run with `publish = true`.
 - [x] Honest capability list, read from AVFoundation at runtime.
 - [x] CI workflow (GlassData-derived), unsigned IPA, release only on demand.
 
-## In progress (this pass)
+## In progress
 
 - [x] Pre-capture ring buffer of preview frames.
 - [x] Motion sampler: gyro and accelerometer per frame, blur rejection.
@@ -52,15 +52,22 @@ manual run with `publish = true`.
 - [x] Correctness fixes: memory trim before a stack, flat field before
       orientation, unaligned frames left out, GPU command-buffer errors surfaced,
       bias map at full precision, peaking compares real neighbours.
+- [x] CI green: the workflow parses, every push to main builds the app and runs
+      the maths tests, and the IPA is an artifact only. Run 49439147868 was the
+      first real compile; run 49441052154 repeated it with the test guard.
+- [x] Horizon maths with tests: roll from gravity, the straighten threshold and
+      the upright crop (`GeometryMath`, 13 tests).
 
 ## Next
 
-- [ ] Compile the app in CI, then install and run the maths tests on the runner.
+- [ ] Wire horizon straightening into capture and the engine: store the roll per
+      shot, rotate and crop, and write the angle into the photo note.
+- [ ] Read the CI warning annotations and fix the real ones.
 - [ ] First measured run on the owner's iPhone with the harness on: engine time
       per stage, peak memory, thermal drift, dropped frames.
 - [ ] Tune the per-lens table from those numbers.
 - [ ] Decide on dual-camera capture after measuring the thermal cost.
-- [ ] Auto horizon from the gyro roll, then keystone from pitch and focal length.
+- [ ] Auto keystone from pitch and focal length, after the horizon is wired.
 - [ ] Build and publish 1.0.1 when the owner says so.
 
 ## Rules that do not change
