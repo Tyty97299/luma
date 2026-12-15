@@ -122,10 +122,9 @@ struct CameraView: View {
                     .allowsHitTesting(false)
                 }
             }
-            .contentShape(Rectangle())
-            .onTapGesture {
+            .simultaneousGesture(TapGesture().onEnded {
                 registerInteraction()
-            }
+            })
         }
         .task {
             registerInteraction()
