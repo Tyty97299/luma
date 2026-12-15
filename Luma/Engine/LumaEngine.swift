@@ -523,7 +523,7 @@ final class LumaEngine {
                     var highlightLow = bracket.highlightLow
                     var highlightHigh = bracket.highlightHigh
                     var tileOffset = offset
-                    let frameGains = SIMD3<Float>(gains.count > 0 ? gains[0] : 1,
+                    var frameGains = SIMD3<Float>(gains.count > 0 ? gains[0] : 1,
                                                   gains.count > 1 ? gains[1] : 1,
                                                   gains.count > 2 ? gains[2] : 1)
                     try dispatch(kernels.fuse, width: tile.width, height: tile.height) { encoder in
