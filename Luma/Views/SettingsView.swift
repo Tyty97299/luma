@@ -10,9 +10,14 @@ struct SettingsView: View {
     @ObservedObject var tuning: LensTuningStore
 
     @Environment(\.dismiss) private var dismiss
-    @State private var showCompare = false
-    @State private var showCalibration = false
-    @State private var showIntervalometer = false
+    @State private var activeSheet: SettingsSheet?
+
+    private enum SettingsSheet: String, Identifiable {
+        case compare
+        case calibration
+        case intervalometer
+        var id: String { rawValue }
+    }
 
     var body: some View {
         NavigationStack {
@@ -39,18 +44,19 @@ struct SettingsView: View {
                     Button("Done") { dismiss() }
                 }
             }
-            .sheet(isPresented: $showCompare) {
-                CompareView(library: library)
-            }
-            .sheet(isPresented: $showCalibration) {
-                CalibrationView(calibration: calibration, camera: camera)
-            }
-            .sheet(isPresented: $showIntervalometer) {
-                IntervalometerView(camera: camera,
-                                   library: library,
-                                   settings: settings,
-                                   calibration: calibration,
-                                   tuning: tuning)
+            .sheet(item: $activeSheet) { sheet in
+                switch sheet {
+                case .compare:
+                    CompareView(library: library)
+                case .calibration:
+                    CalibrationView(calibration: calibration, camera: camera)
+                case .intervalometer:
+                    IntervalometerView(camera: camera,
+                                       library: library,
+                                       settings: settings,
+                                       calibration: calibration,
+                                       tuning: tuning)
+                }
             }
         }
     }
@@ -222,7 +228,7 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Button {
                     Haptics.tap()
-                    showCalibration = true
+                    activeSheet = .calibration
                 } label: {
                     Label("Open calibration", systemImage: "circle.lefthalf.filled")
                         .font(.subheadline.weight(.semibold))
@@ -244,7 +250,7 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Button {
                     Haptics.tap()
-                    showIntervalometer = true
+                    activeSheet = .intervalometer
                 } label: {
                     Label("Open timelapse", systemImage: "timelapse")
                         .font(.subheadline.weight(.semibold))
@@ -345,7 +351,7 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Button {
                     Haptics.tap()
-                    showCompare = true
+                    activeSheet = .compare
                 } label: {
                     Label("Open Compare", systemImage: "rectangle.split.2x1")
                         .font(.subheadline.weight(.semibold))
