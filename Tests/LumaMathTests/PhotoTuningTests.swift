@@ -79,4 +79,36 @@ final class PhotoTuningTests: XCTestCase {
         XCTAssertEqual(Look.natural.contrast, 0.9, accuracy: 1e-9)
         XCTAssertEqual(PhotoTuning.skinStrength, 0.85, accuracy: 1e-6)
     }
+
+    func testDemosaicAndBracketTuning() {
+        let demosaic = PhotoTuning.demosaic()
+        XCTAssertEqual(demosaic.greenGradient, 1, accuracy: 1e-6)
+        XCTAssertEqual(demosaic.edgeDirected, 1, accuracy: 1e-6)
+        XCTAssertEqual(demosaic.clampGreen, 1, accuracy: 1e-6)
+
+        let bracket = PhotoTuning.bracket()
+        XCTAssertEqual(bracket.shadowHigh, 0.08, accuracy: 1e-6)
+        XCTAssertEqual(bracket.shadowPower, 3, accuracy: 1e-6)
+        XCTAssertEqual(bracket.highlightLow, 0.92, accuracy: 1e-6)
+        XCTAssertEqual(bracket.highlightHigh, 0.995, accuracy: 1e-6)
+    }
+
+    func testExposureGainFromShutterAndIso() {
+        // Same exposure: gain 1, whatever the shutter and ISO are.
+        XCTAssertEqual(PhotoTuning.exposureGain(seconds: 1.0 / 60, iso: 400,
+                                                referenceSeconds: 1.0 / 60, referenceISO: 400), 1, accuracy: 1e-6)
+        // -2 EV (1/4 the light): gain 4; +2 EV: gain 0.25.
+        XCTAssertEqual(PhotoTuning.exposureGain(seconds: 1.0 / 240, iso: 400,
+                                                referenceSeconds: 1.0 / 60, referenceISO: 400), 4, accuracy: 1e-4)
+        XCTAssertEqual(PhotoTuning.exposureGain(seconds: 1.0 / 15, iso: 400,
+                                                referenceSeconds: 1.0 / 60, referenceISO: 400), 0.25, accuracy: 1e-4)
+        // ISO alone scales the gain the same way.
+        XCTAssertEqual(PhotoTuning.exposureGain(seconds: 1.0 / 60, iso: 100,
+                                                referenceSeconds: 1.0 / 60, referenceISO: 400), 4, accuracy: 1e-4)
+        // Insane metadata is clamped to 1/64...64 and never divides by zero.
+        XCTAssertEqual(PhotoTuning.exposureGain(seconds: 0, iso: 0,
+                                                referenceSeconds: 1, referenceISO: 100), 64, accuracy: 1e-4)
+        XCTAssertEqual(PhotoTuning.exposureGain(seconds: 1000, iso: 100,
+                                                referenceSeconds: 1e-6, referenceISO: 1), 1.0 / 64, accuracy: 1e-6)
+    }
 }

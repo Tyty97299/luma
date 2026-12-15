@@ -98,6 +98,55 @@ enum PhotoTuning {
                       coarseSigma: max(3.0, 6.0 * unit))
     }
 
+    // MARK: - Demosaic
+
+    /// One `luma_demosaic` call. Kernel buffer 6 is
+    /// (greenGradient, edgeDirected, clampGreen, 0).
+    struct Demosaic: Equatable {
+        /// Weight of the Hamilton-Adams gradient correction in green at a red
+        /// or blue site. 0 is bilinear green; 1 is the full correction.
+        var greenGradient: Float
+        /// 0 averages the horizontal and vertical estimates; 1 picks the
+        /// direction with the smaller gradient (edge-directed).
+        var edgeDirected: Float
+        /// 1 clamps the interpolated green to the range of its four raw
+        /// neighbours; 0 leaves it free.
+        var clampGreen: Float
+    }
+
+    static func demosaic() -> Demosaic {
+        Demosaic(greenGradient: 1, edgeDirected: 1, clampGreen: 1)
+    }
+
+    // MARK: - Bracket merge (fuse and lighten)
+
+    /// Shared bracket tuning for `luma_fuse` and `luma_lighten`.
+    struct Bracket: Equatable {
+        /// Raw frame luma (0...1) where the shadow weight reaches 1. Below it
+        /// the weight falls as (luma / shadowHigh)^shadowPower, so the
+        /// brightest unclipped frame carries the shadows.
+        var shadowHigh: Float
+        var shadowPower: Float
+        /// Raw max channel where a frame starts to count as clipped (0.92)
+        /// and where it gets no weight at all (0.995). `luma_lighten` skips
+        /// frames above `highlightHigh`.
+        var highlightLow: Float
+        var highlightHigh: Float
+    }
+
+    static func bracket() -> Bracket {
+        Bracket(shadowHigh: 0.08, shadowPower: 3, highlightLow: 0.92, highlightHigh: 0.995)
+    }
+
+    /// Gain that puts a frame in the reference frame's exposure units from
+    /// its shutter time and ISO. Same exposure (a mean or lighten stack) gives
+    /// 1. Limited to 1/64...64 so bad metadata cannot explode.
+    static func exposureGain(seconds: Double, iso: Float, referenceSeconds: Double, referenceISO: Float) -> Float {
+        let frame = max(seconds * Double(max(iso, 1)), 1e-9)
+        let reference = max(referenceSeconds * Double(max(referenceISO, 1)), 1e-9)
+        return Float(min(max(reference / frame, 1.0 / 64.0), 64.0))
+    }
+
     /// Skin protection after the look (`luma_skin` strength).
     static let skinStrength: Float = 0.85
 }
