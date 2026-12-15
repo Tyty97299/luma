@@ -25,17 +25,20 @@ let package = Package(
                 "Engine/PhotoEncoder.swift",
                 "Engine/GeometryMath.swift",
                 "Engine/NoiseModel.swift",
+                "Engine/OrientationMath.swift",
                 "Engine/PhotoTuning.swift",
                 "Engine/SharpnessMath.swift",
                 "Engine/TilePlanner.swift",
                 "Model/CaptureMode.swift",
                 "Model/Look.swift"
-            ]
+            ],
+            swiftSettings: [.unsafeFlags(["-strict-concurrency=complete"])]
         ),
         .testTarget(
             name: "LumaMathTests",
             dependencies: ["LumaMath"],
-            path: "Tests/LumaMathTests"
+            path: "Tests/LumaMathTests",
+            swiftSettings: [.unsafeFlags(["-strict-concurrency=complete"])]
         ),
         // The picture check: synthetic frames through the real engine maths.
         // The CPU tests run everywhere; the kernel tests need Metal and skip
@@ -43,7 +46,8 @@ let package = Package(
         .testTarget(
             name: "LumaPictureTests",
             dependencies: ["LumaMath"],
-            path: "Tests/LumaPictureTests"
+            path: "Tests/LumaPictureTests",
+            swiftSettings: [.unsafeFlags(["-strict-concurrency=complete"])]
         )
     ]
 )
