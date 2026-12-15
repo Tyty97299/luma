@@ -1,8 +1,22 @@
 name: Build unsigned IPA
 
+# Publishing is deliberate. A push to main never publishes.
+#   - Push a tag (v1.0.1) to build and attach the IPA to that release.
+#   - Or run this workflow by hand with publish = true.
 on:
-  push:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Attach the IPA to a GitHub Release"
+        type: boolean
+        default: false
+      tag:
+        description: "Release tag to use when publishing"
+        type: string
+        default: "v1.0.0"
+  push:
+    tags:
+      - 'v*'
 
 permissions:
   contents: write
@@ -41,8 +55,8 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            MARKETING_VERSION=1.0.0 \
-            CURRENT_PROJECT_VERSION=1 \
+            MARKETING_VERSION=1.0.1 \
+            CURRENT_PROJECT_VERSION=2 \
             build 2>&1 | tee /tmp/xcodebuild.log
 
       - name: Report build errors
@@ -98,20 +112,24 @@ jobs:
           path: /tmp/xcodebuild.log
           if-no-files-found: ignore
 
+      - name: Note that this run does not publish
+        if: success() && github.event_name == 'workflow_dispatch' && inputs.publish != true
+        run: echo "Dry run: the IPA is an artifact only. No release was created."
+
       - name: Attach the IPA to a release
-        if: success()
+        if: success() && (github.event_name == 'push' || inputs.publish == true)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.0.0' }}
-          name: Luma 1.0.0 (unsigned)
+          tag_name: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+          name: Luma 1.0.1 (unsigned)
           body: |
             Unsigned Luma build, made by GitHub Actions on a macOS runner.
 
-            Luma 1.0.0 is an iPhone camera with its own RAW development and
-            photo-processing engine. It captures Bayer DNG where the iPhone
-            offers it, aligns and merges its own exposure bracket or night
-            stack, then runs its own denoise, tone curve and detail stage, and
-            saves a 10-bit Display P3 HEIF. No network, no account, no ads.
+            Luma is an iPhone camera with its own RAW development and its own
+            photo engine. It captures Bayer DNG where the iPhone offers it,
+            aligns and merges its own bracket or night stack, then runs its own
+            demosaic, denoise, tone curve and detail stage, and saves a 10-bit
+            Display P3 HEIF. No network, no account, no ads.
 
             Install with Sideloadly or AltStore using your own Apple ID. The app
             is not signed by Apple, so it cannot go on the App Store, and it must
