@@ -83,7 +83,7 @@ final class EnginePictureTests: XCTestCase {
             self.device = device
             self.library = library
             unavailable = ""
-            PictureReport.section("Setup", "Metal device: \(device.name)\nShaders: Luma/Engine/Shaders.metal, compiled at run time.\nKernels run here: luma_tonemap, luma_stack, luma_stack4, luma_stack3, luma_combine, luma_denoise, luma_detail, luma_flat_field, luma_skin.\nTuning: every parameter comes from PhotoTuning (LumaMath), the same functions LumaEngine calls.\nHorizon rotation: CoreImage software renderer, when available.")
+            PictureReport.section("Setup", "Metal device: \(device.name)\nShaders: Luma/Engine/Shaders.metal, compiled at run time.\nKernels run here: luma_demosaic, luma_flat_field, luma_fuse, luma_tonemap, luma_stack, luma_stack4, luma_stack3, luma_combine, luma_lighten, luma_denoise, luma_detail, luma_skin.\nTuning: every parameter comes from PhotoTuning (LumaMath), the same functions LumaEngine calls.\nCoreImage software renderer, when available: look and white balance stages, horizon rotation.")
         } catch {
             unavailable = "the shaders did not compile: \(error.localizedDescription)"
             PictureReport.section("Setup", "Metal device: \(device.name).\nShaders failed to compile: \(error.localizedDescription). Kernel tests skipped.")
@@ -92,11 +92,11 @@ final class EnginePictureTests: XCTestCase {
 
     override class func tearDown() {
         PictureReport.section("What this check does not cover", [
-            "luma_demosaic (own Bayer demosaic): needs a real DNG layout and colour matrix. Not run here.",
-            "luma_fuse (exposure fusion) and luma_lighten: need real bracketed exposures. Not run here.",
-            "applyLook (CoreImage colour filters): not run here.",
+            "luma_demosaic is checked on synthetic RGGB mosaics with identity white balance and colour matrix: a real DNG layout, its colour matrix and its black and white levels are not tested, and no real phone RAW was demosaiced here.",
+            "luma_fuse and luma_lighten are checked on three synthetic 10-bit frames at -2, 0 and +2 EV with gains from PhotoTuning.exposureGain (4, 1, 0.25): real bracketed captures, their real shutter and ISO metadata and 14-bit linear frames are not tested; luma_lighten is checked on three frames, not seven, and with no motion between frames.",
+            "applyLook is checked on neutral ramps and six flat colour patches through the CoreImage software renderer, not on a photograph and not on the phone GPU; the 32-cube interpolation between lattice points is not measured against a continuous curve.",
+            "White balance through CIColorMatrix is checked on a neutral card built from published CIE Planckian xy, not on a grey card photographed under measured light; the camera's own sensor colour gains are not modelled.",
             "Alignment, HEIF encode and EXIF: outside this bench.",
-            "White balance in the app is CIColorMatrix; the gains maths is checked above.",
             "luma_flat_field is checked on a synthetic luminance vignette. A real lens calibration file from a phone is not tested, and the kernel applies one luminance gain per pixel plus a constant colour gain: a colour vignette that varies per channel across the frame is not corrected.",
             "luma_skin is checked on flat synthetic skin patches, not on faces in a photograph.",
             "Horizon rotation is checked on a synthetic tilted edge with a CoreImage software renderer: not a real photo and not the phone GPU.",

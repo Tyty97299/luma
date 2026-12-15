@@ -34,7 +34,8 @@ extension EnginePictureTests {
         let reference = illuminantP3(x: 0.3135, y: 0.3236)
         var lines: [String] = [
             "The engine's white balance filter (`PhotoLook.applyWhiteBalance`: `CIColorMatrix` in the CoreImage working space) through the CoreImage software renderer, linear Display P3, 5 x 5 patches, centre pixel read back.",
-            "The input patch is a neutral card lit by a blackbody at each temperature, relative to 6500 K: illuminant RGB (Planckian locus, CIE 1931 2 degree) divided by the 6500 K illuminant. A perfect white balance restores it to equal channels.",
+            "Gains come from `ColorScience.whiteBalanceGains(kelvin:)`: Planck's law integrated against the CIE 1931 2-degree observer every 10 nm, converted XYZ to linear Display P3 and normalised on green relative to the 6500 K blackbody, so 6500 K is exactly (1, 1, 1).",
+            "The input patch is a neutral card lit by a blackbody at each temperature, relative to 6500 K: illuminant RGB from the published CIE 1931 Planckian locus xy, divided by the 6500 K illuminant. That is not derived from ColorScience, so the check is not circular. A perfect white balance restores it to equal channels.",
             "",
             "| temperature | patch RGB (linear P3, G = 1) | app gains r / g / b | output RGB | channel spread (1/255) |",
             "| --- | --- | --- | --- | --- |"
@@ -58,6 +59,8 @@ extension EnginePictureTests {
                                 gains.red, gains.green, gains.blue,
                                 out.0, out.1, out.2, spread))
             XCTAssertEqual(out.0, out.0, "finite output")
+            XCTAssertLessThanOrEqual(spread, 1.0, "\(entry.kelvin) K neutral patch spread in 1/255 levels")
+            XCTAssertEqual(out.1, 1.0, accuracy: 0.02, "\(entry.kelvin) K: gains are normalised on green")
         }
         PictureReport.section("White balance through CoreImage", lines.joined(separator: "\n"))
     }
@@ -65,7 +68,7 @@ extension EnginePictureTests {
     func testCoreImageLookDoesNotClipHighlightsOrLiftBlack() throws {
         let context = lumaCIContext()
         var lines: [String] = [
-            "`PhotoLook.applyLook` (real CoreImage chain: `CIColorControls`, `CITemperatureAndTint`, `CIVignette`) through the CoreImage software renderer in the engine's working space. Inputs are display-encoded values, as the look receives them; values are read at the centre pixel of 5 x 5 patches.",
+            "`PhotoLook.applyLook` (real CoreImage chain: 32-cube `CIColorCube` that applies saturation and blackbody-relative warmth and compresses chroma toward the pixel's luma to fit [0, 1], then `CIVignette` for standard, vivid and warm) through the CoreImage software renderer in the engine's working space. Inputs are display-encoded values, as the look receives them; values are read at the centre pixel of 5 x 5 patches.",
             ""
         ]
         let neutralLevels: [Float] = [0.0, 0.01, 0.02, 0.18, 0.5, 0.9, 0.98, 1.0]
@@ -125,9 +128,19 @@ extension EnginePictureTests {
                                 neutral18.0, neutral18.1, neutral18.2, neutralWhite,
                                 monotonic ? "ramp monotonic" : "RAMP NOT MONOTONIC"))
             XCTAssertTrue(monotonic, "\(look.rawValue): neutral ramp must rise")
+            XCTAssertLessThan(blackOut, 1e-4, "\(look.rawValue): black must stay black")
+            XCTAssertEqual(aboveOne, 0, "\(look.rawValue): no channel may pass 1.0")
+            XCTAssertEqual(flatAtOne, 0, "\(look.rawValue): no channel may be held flat at 1.0")
+            XCTAssertLessThanOrEqual(maxOutput, 1.0 + 1e-4, "\(look.rawValue): output above 1.0")
+            XCTAssertGreaterThanOrEqual(neutralWhite, 0.999, "\(look.rawValue): white must stay white")
+            if look == .warm {
+                XCTAssertGreaterThan(neutral18.0, neutral18.2, "warm must warm a neutral patch: red above blue")
+            } else {
+                XCTAssertEqual(neutral18.0, neutral18.2, accuracy: 1e-3, "\(look.rawValue): neutral 0.18 must stay neutral")
+            }
         }
         lines.append("")
-        lines.append("Clip = a channel above 1.0 or held flat at 1.0 for an input below 0.98. Black lift = output above 0 at a 0 input.")
+        lines.append("Clip = a channel above 1.0 or held flat at 1.0 for an input below 0.98. Black lift = output above 0 at a 0 input. Non-warm looks must keep neutral 0.18 neutral; warm must raise red above blue.")
         PictureReport.section("Look through CoreImage", lines.joined(separator: "\n"))
     }
 }
