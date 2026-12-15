@@ -81,8 +81,7 @@ struct IntervalometerView: View {
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 10)
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .tint(isRunning ? Theme.warning : Theme.accent)
+                                .buttonStyle(.lumaPrimary(tint: isRunning ? Theme.warning : Theme.accent))
                             }
                             Text("Keep the phone still. A tripod is best. The screen stays on while the run is active.")
                                 .font(.caption2)

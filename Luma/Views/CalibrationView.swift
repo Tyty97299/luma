@@ -76,8 +76,7 @@ struct CalibrationView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.accent)
+                .buttonStyle(.lumaPrimary)
                 .disabled(isWorking || camera.isCapturing)
 
                 Text("The profile is stored for this ISO. Shoot one profile for each ISO you use at night.")

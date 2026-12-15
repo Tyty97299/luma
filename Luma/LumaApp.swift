@@ -117,8 +117,7 @@ private struct PermissionsCard: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Theme.accent)
+            .buttonStyle(.lumaPrimary)
             .disabled(permissions.isAsking)
             .accessibilityIdentifier("permissions-dismiss")
         }

@@ -35,6 +35,33 @@ struct GlassIconButton: View {
     }
 }
 
+/// The one primary action on a screen: an orange surface with dark text that
+/// clears 4.5:1 in both palettes, a 22-point radius and a 44-point minimum.
+struct LumaPrimaryButtonStyle: ButtonStyle {
+    var tint: Color = Theme.accent
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(Color(hex: 0x1A0D05))
+            .frame(minHeight: 44)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
+                    .fill(tint)
+                    .opacity(isEnabled ? 1 : 0.45)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.86 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.82), value: configuration.isPressed)
+    }
+}
+
+extension ButtonStyle where Self == LumaPrimaryButtonStyle {
+    static var lumaPrimary: LumaPrimaryButtonStyle { LumaPrimaryButtonStyle() }
+    static func lumaPrimary(tint: Color) -> LumaPrimaryButtonStyle { LumaPrimaryButtonStyle(tint: tint) }
+}
+
 /// A reading with a caption, used in the top bar and in EXIF rows.
 struct ReadoutChip: View {
     var value: String
