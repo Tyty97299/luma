@@ -117,7 +117,8 @@ jobs:
 
       - name: Note that this run does not publish
         if: success() && github.event_name == 'workflow_dispatch' && inputs.publish != true
-        run: echo "Dry run: the IPA is an artifact only. No release was created."
+        run: |
+          echo "Dry run: the IPA is an artifact only. No release was created."
 
       - name: Attach the IPA to a release
         if: success() && (github.event_name == 'push' || inputs.publish == true)
