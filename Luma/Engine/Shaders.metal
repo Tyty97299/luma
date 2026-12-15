@@ -97,12 +97,17 @@ kernel void luma_demosaic(texture2d<uint, access::read> raw [[texture(0)]],
     if (color == 0 || color == 2) {
         // Red or blue site: green from both axes, edge-directed; the opposite
         // colour from the four diagonal colour differences (other - green).
+        // A gradient step makes one or two diagonals cross the edge and carry
+        // a fringe; dropping the lowest and highest difference keeps the
+        // middle pair, so a neutral edge stays neutral (trimmed colour gradient).
         float green = GREEN_AT(0, 0);
-        float opposite = (RAW_AT(-1, -1) - GREEN_AT(-1, -1))
-                       + (RAW_AT(1, -1) - GREEN_AT(1, -1))
-                       + (RAW_AT(-1, 1) - GREEN_AT(-1, 1))
-                       + (RAW_AT(1, 1) - GREEN_AT(1, 1));
-        opposite = green + 0.25f * opposite;
+        float d0 = RAW_AT(-1, -1) - GREEN_AT(-1, -1);
+        float d1 = RAW_AT(1, -1) - GREEN_AT(1, -1);
+        float d2 = RAW_AT(-1, 1) - GREEN_AT(-1, 1);
+        float d3 = RAW_AT(1, 1) - GREEN_AT(1, 1);
+        float dLo = min(min(d0, d1), min(d2, d3));
+        float dHi = max(max(d0, d1), max(d2, d3));
+        opposite = green + 0.25f * (d0 + d1 + d2 + d3 - dLo - dHi);
         rgb = color == 0 ? float3(center, green, opposite) : float3(opposite, green, center);
     } else {
         // Green site: one colour lies left/right, the other up/down. Each is
