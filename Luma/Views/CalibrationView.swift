@@ -152,6 +152,7 @@ struct CalibrationView: View {
         camera.lenses.first(where: { $0.id == id })?.chipTitle ?? "lens"
     }
 
+    @MainActor
     private func captureDark() async {
         isWorking = true
         message = nil
@@ -173,6 +174,7 @@ struct CalibrationView: View {
         }
     }
 
+    @MainActor
     private func captureFlat() async {
         isWorking = true
         message = nil
