@@ -336,7 +336,7 @@ struct CameraView: View {
             text = "1 frame · \(Format.shutter(base)) · Luma engine"
         } else {
             let shutter = captureMode.longestExposure > 0 ? captureMode.longestExposure : base
-            text = "\(frames) frames · \(Format.shutter(shutter)) each · \(captureMode.durationText(baseSeconds: base))"
+            text = "\(frames) frames · \(Format.shutter(shutter)) each · \(captureMode.durationText(baseSeconds: base, frames: frames))"
         }
         return VStack(spacing: 2) {
             Text(text)

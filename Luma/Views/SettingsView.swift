@@ -266,13 +266,15 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 4)
                 Divider().background(Theme.hairline)
-                InfoRow(title: "Demosaic", value: camera.capabilities.hasRaw ? "Luma, on uncompressed DNG" : "System decoder",
-                        detail: "fallback stated per photo")
+                InfoRow(title: "Demosaic", value: camera.capabilities.hasRaw ? "Luma on uncompressed DNG" : "System decoder",
+                        detail: "a compressed DNG uses the system decoder, stated per photo")
                 InfoRow(title: "Calibration", value: calibration.summary)
                 InfoRow(title: "Thermal state", value: camera.budget.level.title,
                         detail: camera.budget.reason)
                 InfoRow(title: "Shutter lag", value: camera.shutterLagMilliseconds.map { "\($0) ms" } ?? "—",
                         detail: "press to first frame")
+                InfoRow(title: "Buffered frame at press", value: camera.prePressAgeMilliseconds.map { "\($0) ms old" } ?? "—",
+                        detail: "the moment before the press")
                 InfoRow(title: "Preview buffer", value: "\(camera.ringBuffer.count) frames",
                         detail: "\(camera.ringBuffer.storedBytes / 1024) KB")
                 InfoRow(title: "Lens tuning", value: "\(tuning.tunings.count) lens profile\(tuning.tunings.count == 1 ? "" : "s")")
