@@ -5,8 +5,9 @@ beat the iPhone Camera app on fine detail, high-contrast scenes and control.
 Liquid Glass, on device, no network, no account, no ads.
 
 Version line: 1.0.x. The latest published build is GitHub Release v1.0.1 (pass
-10, commit `712dc84`). The pass 11 changes on `fix/camera-landscape` are not
-released yet. CI publishes only on a tag or a manual run with `publish = true`.
+10, commit `712dc84`). The pass 11 changes are merged to `main` (commit
+`1652730`) and are not released yet. CI publishes only on a tag or a manual
+run with `publish = true`.
 
 ## What it does
 

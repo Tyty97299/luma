@@ -1,15 +1,15 @@
 # Compile audit — pass 11
 
-**On `fix/camera-landscape`, the app compiles, the maths and picture tests pass,
-the unsigned IPA builds, and the CI simulator jobs pass the main-screen,
-permission and landscape UI tests.** Final app-code checks on the branch: build
-**49686845481** (commit `1e1d5a5`), simulator **49686845365** (commit `1e1d5a5`,
-three existing tests) and landscape **49701915355** (commit `77cece8`, final app
-code with the lifecycle fixes and preview overlays hidden until the camera
-runs). The merge to `main` runs the final tree through the build, simulator and
-landscape workflows. The latest published release remains v1.0.1 from pass 10;
-pass 11 is not released. Pass 10's detailed record is kept at the end of this
-file for history.
+**The app compiles, the maths and picture tests pass, the unsigned IPA builds,
+and the CI simulator jobs pass the main-screen, permission and landscape UI
+tests.** Final app-code checks on the branch: build **49686845481** (commit
+`1e1d5a5`), simulator **49686845365** (commit `1e1d5a5`, three existing tests)
+and landscape **49701915355** (commit `77cece8`, final app code with the
+lifecycle fixes and preview overlays hidden until the camera runs). Pass 11 is
+merged to `main` at commit `1652730`; the merge ran build **49704938890**,
+simulator **49704938836** and landscape **49704938872**, all `success`. The
+latest published release remains v1.0.1 from pass 10; pass 11 is not released.
+Pass 10's detailed record is kept at the end of this file for history.
 
 ## 1. Pass 11 changes
 
@@ -60,6 +60,13 @@ file for history.
 
 ## 2. Pass 11 evidence
 
+- **Merge runs on `main` (commit `1652730`):** build **49704938890** `success`
+  (build log: 0 Luma compiler warnings, 1 AppIntents tooling notice; IPA
+  artifact 1,397,453 bytes); simulator **49704938836** `success`
+  (`testMainScreens` 122.361 s, `testCameraDenied` 21.293 s, `testPhotosDenied`
+  36.981 s; 14 screenshots exported); landscape **49704938872** `success`
+  (`testLandscapeCamera` 92.814 s; both screenshots byte-identical to branch
+  run 49701915355).
 - **Build run 49686845481** (commit `1e1d5a5`): `success`. Engine maths and
   picture tests pass (93 tests); unsigned iOS app builds; IPA artifact
   uploaded; build log has 0 Luma compiler warnings and 1 AppIntents tooling
@@ -103,6 +110,14 @@ file for history.
   error card sits below it with no glass fragments, the Try again button is
   clear of the Auto/Pro switch, and the mode rail sits at the bottom with no
   overlap.
+- From merge simulator run 49704938836: `01-launch`, `02-settings`,
+  `08-gallery-empty`, `09-camera-denied-card`, `10-camera-denied-empty`,
+  `11-photos-denied-card` and `12-photos-denied-settings` were viewed. The
+  launch screen shows the four mode chips, the error card and the Auto/Pro
+  switch; Settings shows Look, Output, Camera screen and Timer with clear
+  values; the permission and denied states each show one clear action. Screens
+  `03` to `07` were exported and passed the UI checks but were not viewed again
+  from this run.
 
 ### Still unverified
 

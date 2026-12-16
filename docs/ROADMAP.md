@@ -1,8 +1,9 @@
 # Luma roadmap
 
 Version line: 1.0.x. The latest published release is v1.0.1 from pass 10 (commit
-`712dc84`). Pass 11 on `fix/camera-landscape` is not released yet. CI stays in
-the repo and publishes only on a tag or a manual run with `publish = true`.
+`712dc84`). Pass 11 is merged to `main` (commit `1652730`) and is not released
+yet. CI stays in the repo and publishes only on a tag or a manual run with
+`publish = true`.
 
 ## Done
 
@@ -60,8 +61,8 @@ the repo and publishes only on a tag or a manual run with `publish = true`.
       were viewed again: the scrim, hit-area layout and gated grid look right;
       the return from Settings and blocked background taps still have no test.
       `docs/MEASUREMENTS.md` holds passes 1 to 10.
-- [x] Pass 11 (branch `fix/camera-landscape`, not yet merged or released when
-      written): public-friendly camera and landscape layout. The main rail now
+- [x] Pass 11 (merged to `main` in commit `1652730`; not released):
+      public-friendly camera and landscape layout. The main rail now
       shows four modes (Photo, Night, Night Portrait, Long Exposure); Astro and
       Bright Night stay in the engine and tests. Format moved to Settings and
       the cinema overlay moved to the Pro panel; the top bar keeps Flash, Torch,
