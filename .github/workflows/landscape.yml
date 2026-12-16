@@ -18,6 +18,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: luma-landscape-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   landscape:
     runs-on: macos-26
