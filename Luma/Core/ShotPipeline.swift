@@ -19,7 +19,7 @@ enum ShotPipeline {
             .appendingPathComponent("luma-final-\(UUID().uuidString).heic")
         defer {
             try? FileManager.default.removeItem(at: output)
-            cleanupCaptureFrames(bundle)
+            discardCaptureFrames(bundle)
         }
 
         let lensID = camera.currentLensID
@@ -30,8 +30,8 @@ enum ShotPipeline {
                                          look: settings.look,
                                          denoise: denoise,
                                          detail: settings.detail,
-                                         hdrEnabled: settings.hdrStack,
-                                         nightEnabled: settings.nightStack,
+                                         hdrEnabled: true,
+                                         nightEnabled: true,
                                          manualKelvin: camera.useManualWhiteBalance ? camera.manualKelvin : nil,
                                          outputURL: output,
                                          mode: bundle.mode,
@@ -72,9 +72,9 @@ enum ShotPipeline {
                                       mode: bundle.mode)
     }
 
-    /// Remove the temporary capture folder once the photo is in Luma's own
-    /// library. Kept RAW frames have already been copied to Application Support.
-    private static func cleanupCaptureFrames(_ bundle: CaptureBundle) {
+    /// Remove temporary capture folders when a shot is saved or discarded.
+    /// Kept RAW frames have already been copied to Application Support.
+    static func discardCaptureFrames(_ bundle: CaptureBundle) {
         let fileManager = FileManager.default
         let tempPath = fileManager.temporaryDirectory.standardizedFileURL.path
         let folders = Set(bundle.frames.map { $0.url.deletingLastPathComponent().standardizedFileURL })

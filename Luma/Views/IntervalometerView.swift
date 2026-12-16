@@ -136,7 +136,10 @@ struct IntervalometerView: View {
                 if Task.isCancelled { break }
                 do {
                     let bundle = try await camera.captureIntervalFrame()
-                    if Task.isCancelled { break }
+                    if Task.isCancelled {
+                        ShotPipeline.discardCaptureFrames(bundle)
+                        break
+                    }
                     _ = try await ShotPipeline.developAndSave(bundle: bundle,
                                                               settings: settings,
                                                               camera: camera,

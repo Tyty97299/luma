@@ -109,6 +109,7 @@ final class CameraController: ObservableObject {
     private var activeDelegates: [Int64: PhotoCaptureDelegate] = [:]
     private let pollTimer = OSAllocatedUnfairLock<Timer?>(uncheckedState: nil)
     private var configured = false
+    private var isStarting = false
 
     /// The largest photo dimensions this lens offers, and whether RAW is offered.
     private(set) var maxDimensions = CMVideoDimensions(width: 0, height: 0)
@@ -172,6 +173,7 @@ final class CameraController: ObservableObject {
 
     /// Build the session once, then start it away from the main thread.
     func start() async {
+        guard isStarting == false else { return }
         motionSampler.start()
         budget = DeviceBudget.measure()
         lastError = nil
@@ -179,6 +181,8 @@ final class CameraController: ObservableObject {
             resume()
             return
         }
+        isStarting = true
+        defer { isStarting = false }
         do {
             try await buildSession()
             configured = true
@@ -320,9 +324,10 @@ final class CameraController: ObservableObject {
         return options.sorted { $0.displayZoom < $1.displayZoom }
     }
 
-    func selectLens(_ lens: LensOption) async {
-        guard lens.id != selectedLensID, isCapturing == false else { return }
-        guard let input = try? AVCaptureDeviceInput(device: lens.device) else { return }
+    @discardableResult
+    func selectLens(_ lens: LensOption) async -> Bool {
+        guard lens.id != selectedLensID, isCapturing == false else { return true }
+        guard let input = try? AVCaptureDeviceInput(device: lens.device) else { return false }
         if isTorchOn { setTorch(false) }
         let previous = currentInput
         let target = lens.device
@@ -356,10 +361,7 @@ final class CameraController: ObservableObject {
                 continuation.resume(returning: true)
             }
         }
-        guard switched else {
-            lastError = "That lens could not be selected."
-            return
-        }
+        guard switched else { return false }
 
         device = target
         currentInput = input
@@ -376,6 +378,7 @@ final class CameraController: ObservableObject {
         var caps = DeviceCapabilities.measure(device: target, photoOutput: photoOutput)
         caps.lenses = lenses.map { "\($0.chipTitle) \($0.name)" }
         capabilities = caps
+        return true
     }
 
     /// Pick the format with the largest still frame for this lens.
@@ -796,9 +799,24 @@ final class CameraController: ObservableObject {
     func captureBestShot(useRaw: Bool, onStage: @escaping (String) -> Void) async throws -> CaptureBundle {
         var best: CaptureBundle?
         var bestScore = -1.0
+        var bundles: [CaptureBundle] = []
+        var keptFolder: URL?
+        defer {
+            let fileManager = FileManager.default
+            let tempPath = fileManager.temporaryDirectory.standardizedFileURL.path
+            for bundle in bundles {
+                for folder in Set(bundle.frames.map { $0.url.deletingLastPathComponent().standardizedFileURL }) {
+                    guard folder != keptFolder else { continue }
+                    if folder.path.hasPrefix(tempPath) && folder.lastPathComponent.hasPrefix("luma-") {
+                        try? fileManager.removeItem(at: folder)
+                    }
+                }
+            }
+        }
         for index in 0..<3 {
             onStage("Best shot \(index + 1) of 3")
             let bundle = try await capture(mode: .photo, useRaw: useRaw) { _ in }
+            bundles.append(bundle)
             guard let frame = bundle.frames.first else { continue }
             let score = Sharpness.score(url: frame.url)
             if score > bestScore {
@@ -809,6 +827,7 @@ final class CameraController: ObservableObject {
             try? await Task.sleep(nanoseconds: 80_000_000)
         }
         guard let best else { throw CaptureError.emptyFrame }
+        keptFolder = best.frames.first?.url.deletingLastPathComponent().standardizedFileURL
         return best
     }
 

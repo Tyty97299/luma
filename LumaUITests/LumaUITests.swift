@@ -315,6 +315,23 @@ final class LumaUITests: XCTestCase {
         expectation(for: proPanelGone, evaluatedWith: resetAll)
         waitForExpectations(timeout: 5)
 
+        XCUIDevice.shared.orientation = .landscapeRight
+        let rightDeadline = Date().addingTimeInterval(8)
+        var rotatedRight = false
+        while Date() < rightDeadline {
+            let frame = app.windows.firstMatch.frame
+            if frame.width > frame.height {
+                rotatedRight = true
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        XCTAssertTrue(rotatedRight, "App window did not stay landscape in the other direction")
+        Thread.sleep(forTimeInterval: 0.8)
+        assertControl(settingsButton, "Landscape right: Settings button")
+        assertControl(app.buttons["Take photo"], "Landscape right: Take photo button")
+        assertControl(app.buttons["mode-photo"], "Landscape right: photo chip")
+
         XCUIDevice.shared.orientation = .portrait
         Thread.sleep(forTimeInterval: 0.6)
     }

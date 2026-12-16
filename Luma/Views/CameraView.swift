@@ -220,7 +220,16 @@ struct CameraView: View {
             .padding(.horizontal, Theme.Space.medium)
             .padding(.vertical, Theme.Space.small)
             .frame(maxWidth: 560)
-            .glassSurface(cornerRadius: Theme.Radius.card, overDark: true)
+            .background {
+                // A plain dark card avoids Liquid Glass sampling artifacts
+                // between the Pro panel and the bottom rail in landscape.
+                RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                    .fill(Color(hex: 0x14171C).opacity(0.96))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                            .strokeBorder(.white.opacity(0.16), lineWidth: 0.8)
+                    }
+            }
             .padding(.horizontal, Theme.Space.screen)
             .offset(y: mode == .pro ? 48 : 0)
         } else {
@@ -434,8 +443,11 @@ struct CameraView: View {
             Haptics.select()
             pinchStartZoom = nil
             Task {
-                await camera.selectLens(lens)
+                let selected = await camera.selectLens(lens)
                 zoom = 1
+                if selected == false {
+                    showToast("That lens could not be selected.")
+                }
             }
         }
     }
