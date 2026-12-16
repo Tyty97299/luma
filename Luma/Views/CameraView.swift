@@ -1,7 +1,12 @@
 import AVFoundation
+import Combine
 import SwiftUI
+import UIKit
 
 /// The viewfinder. Glass chrome floats over the image and stays readable at all times.
+/// Upright, it is a top bar and a compact bottom deck. Sideways, the shutter and
+/// mode switch move to the right edge and the modes sit along the bottom, so the
+/// preview stays open and no control covers another.
 struct CameraView: View {
     @ObservedObject var settings: LumaSettings
     @ObservedObject var permissions: PermissionStore
@@ -24,12 +29,13 @@ struct CameraView: View {
     @State private var progress: Double = 0
     @State private var stage = ""
     @State private var toast: String?
+    @State private var toastTask: Task<Void, Never>?
     @State private var countdown: Int?
-    @State private var isCapturing = false
-    @State private var lastShot: Shot?
+    @State private var isShooting = false
+    @State private var captureTask: Task<Void, Never>?
 
     enum CameraMode: String, CaseIterable {
-        case photo = "Photo"
+        case photo = "Auto"
         case pro = "Pro"
     }
 
@@ -39,115 +45,46 @@ struct CameraView: View {
         var id: String { rawValue }
     }
 
+    private var isBusy: Bool { isShooting || isDeveloping }
+
     var body: some View {
         GeometryReader { proxy in
+            let isLandscape = proxy.size.width > proxy.size.height
             ZStack {
                 Color.black.ignoresSafeArea()
 
+                cameraContent(proxy: proxy)
+
                 if permissions.cameraAllowed {
-                    CameraPreviewView(session: camera.session, reference: previewReference)
-                        .ignoresSafeArea()
-                        .allowsHitTesting(false)
-
-                    // Focus and zoom layer. It sits under the chrome, so buttons
-                    // always win a tap and the rest of the screen focuses or zooms.
-                    Rectangle()
-                        .fill(Color.clear)
-                        .contentShape(Rectangle())
-                        .ignoresSafeArea()
-                        .gesture(
-                            SpatialTapGesture(coordinateSpace: .global)
-                                .onEnded { value in
-                                    focusGesture(atWindowPoint: value.location,
-                                                 rootOrigin: proxy.frame(in: .global).origin)
-                                }
-                        )
-                        .simultaneousGesture(
-                            MagnifyGesture(minimumScaleDelta: 0.01)
-                                .onChanged { value in
-                                    let base = pinchStartZoom ?? CGFloat(camera.currentZoom())
-                                    if pinchStartZoom == nil { pinchStartZoom = base }
-                                    let next = min(max(base * value.magnification, 1), 12)
-                                    zoom = next
-                                    camera.setZoom(Double(next))
-                                }
-                                .onEnded { _ in pinchStartZoom = nil }
-                        )
-                        .accessibilityHidden(true)
-                } else {
-                    emptyCameraState
-                }
-
-                if let image = camera.overlayImage, overlay != .off {
-                    Image(decorative: image, scale: 1)
-                        .resizable()
-                        .scaledToFill()
-                        .ignoresSafeArea()
-                        .blendMode(.screen)
-                        .opacity(0.9)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-
-                if settings.grid, permissions.cameraAllowed {
-                    GridOverlay()
-                        .ignoresSafeArea()
-                        .allowsHitTesting(false)
-                }
-
-                if settings.level, permissions.cameraAllowed {
-                    LevelIndicator(angle: level.roll)
-                        .position(x: proxy.size.width / 2, y: proxy.size.height * 0.5)
-                        .opacity(0.9)
-                        .allowsHitTesting(false)
-                }
-
-                if let focusRing {
-                    FocusRing()
-                        .position(focusRing)
-                        .allowsHitTesting(false)
-                        .transition(.opacity.combined(with: .scale(scale: 0.7)))
+                    if isLandscape {
+                        landscapeChrome
+                    } else {
+                        portraitChrome
+                    }
                 }
 
                 if let countdown {
-                    Text("\(countdown)")
-                        .font(.system(size: 96, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.5), radius: 12)
-                        .transition(.scale(scale: 1.4).combined(with: .opacity))
-                        .allowsHitTesting(false)
+                    countdownOverlay(countdown)
                 }
 
                 if isDeveloping {
-                    developingOverlay
-                        .transition(.opacity)
-                }
-
-                // With no camera access, the screen is one empty state:
-                // symbol, sentence and one button. The camera chrome stays out of it.
-                if permissions.cameraAllowed {
-                    VStack(spacing: 0) {
-                        topBar
-                        Spacer(minLength: 0)
-                        bottomBar
-                    }
-                    .padding(.horizontal, Theme.Space.screen)
-                    .padding(.top, Theme.Space.tight)
-                    .padding(.bottom, Theme.Space.small)
+                    developingBlocker
                 }
 
                 if let toast {
-                    VStack {
-                        Spacer()
-                        ToastPill(text: toast)
-                            .padding(.bottom, 190)
-                    }
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-                    .allowsHitTesting(false)
+                    toastView(toast, isLandscape: isLandscape)
                 }
             }
+            .onAppear {
+                Task { await camera.updateOrientation() }
+            }
+            .onChange(of: proxy.size) { _, _ in
+                Task { await camera.updateOrientation() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
+                Task { await camera.updateOrientation() }
+            }
         }
-        .onChange(of: camera.isCapturing) { _, value in isCapturing = value }
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
             case .settings:
@@ -161,13 +98,274 @@ struct CameraView: View {
                 GalleryView(library: library, settings: settings, camera: camera)
             }
         }
+        .onChange(of: mode) { _, newMode in
+            if newMode == .photo {
+                overlay = .off
+                camera.setOverlay(.off)
+            }
+        }
+    }
+
+    // MARK: - Preview and overlays
+
+    @ViewBuilder
+    private func cameraContent(proxy: GeometryProxy) -> some View {
+        let isLandscape = proxy.size.width > proxy.size.height
+        if permissions.cameraAllowed {
+            CameraPreviewView(session: camera.session, reference: previewReference)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+
+            // Focus and zoom layer. It sits under the chrome, so buttons always
+            // win a tap and the rest of the screen focuses or zooms. It is off
+            // until the camera is running so the error card is not fighting
+            // invisible gesture layers.
+            if camera.isRunning {
+                Rectangle()
+                    .fill(Color.clear)
+                    .contentShape(Rectangle())
+                    .ignoresSafeArea()
+                    .gesture(
+                        SpatialTapGesture(coordinateSpace: .global)
+                            .onEnded { value in
+                                focusGesture(atWindowPoint: value.location,
+                                             rootOrigin: proxy.frame(in: .global).origin)
+                            }
+                    )
+                    .simultaneousGesture(
+                        MagnifyGesture(minimumScaleDelta: 0.01)
+                            .onChanged { value in
+                                let base = pinchStartZoom ?? CGFloat(camera.currentZoom())
+                                if pinchStartZoom == nil { pinchStartZoom = base }
+                                let deviceMax = camera.capabilities.maxZoom > 1 ? CGFloat(camera.capabilities.maxZoom) : 12
+                                let upper = max(1, min(12, deviceMax))
+                                let next = min(max(base * value.magnification, 1), upper)
+                                zoom = next
+                                camera.setZoom(Double(next))
+                            }
+                            .onEnded { _ in pinchStartZoom = nil }
+                    )
+                    .accessibilityHidden(true)
+            }
+        } else {
+            emptyCameraState
+        }
+
+        if let image = camera.overlayImage, overlay != .off, camera.isRunning {
+            Image(decorative: image, scale: 1)
+                .resizable()
+                .scaledToFill()
+                .ignoresSafeArea()
+                .blendMode(.screen)
+                .opacity(0.9)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+
+        if settings.grid, permissions.cameraAllowed, camera.isRunning {
+            GridOverlay()
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+        }
+
+        if settings.level, permissions.cameraAllowed, camera.isRunning {
+            LevelIndicator(angle: level.roll)
+                .position(x: proxy.size.width / 2, y: proxy.size.height * 0.5)
+                .opacity(0.9)
+                .allowsHitTesting(false)
+        }
+
+        if let focusRing, camera.isRunning {
+            FocusRing()
+                .position(focusRing)
+                .allowsHitTesting(false)
+                .transition(.opacity.combined(with: .scale(scale: 0.7)))
+        }
+
+        if permissions.cameraAllowed, camera.isRunning == false, let error = camera.lastError {
+            cameraErrorCard(error, isLandscape: isLandscape)
+        }
+    }
+
+    @ViewBuilder
+    private func cameraErrorCard(_ message: String, isLandscape: Bool) -> some View {
+        if isLandscape {
+            // In landscape, the Pro panel and the bottom mode rail leave a
+            // narrow band. One horizontal card is used in both Auto and Pro so
+            // the view keeps its identity when the mode changes; it shifts
+            // down in Pro to sit between the panel and the mode rail.
+            HStack(spacing: Theme.Space.small) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(Theme.warning)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Camera did not start")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .accessibilityIdentifier("camera-error-title")
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                    Haptics.tap()
+                    Task { await camera.start() }
+                } label: {
+                    Text("Try again")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, Theme.Space.medium)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.lumaPrimary)
+                .accessibilityIdentifier("camera-retry")
+            }
+            .padding(.horizontal, Theme.Space.medium)
+            .padding(.vertical, Theme.Space.small)
+            .frame(maxWidth: 560)
+            .background {
+                // A plain dark card avoids Liquid Glass sampling artifacts
+                // between the Pro panel and the bottom rail in landscape.
+                RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                    .fill(Color(hex: 0x14171C).opacity(0.96))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                            .strokeBorder(.white.opacity(0.16), lineWidth: 0.8)
+                    }
+            }
+            .padding(.horizontal, Theme.Space.screen)
+            .offset(y: mode == .pro ? 48 : 0)
+        } else {
+            VStack(spacing: Theme.Space.tight) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(Theme.warning)
+                Text("Camera did not start")
+                    .font(Theme.TypeScale.headline)
+                    .foregroundStyle(Theme.textPrimary)
+                    .accessibilityIdentifier("camera-error-title")
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    Haptics.tap()
+                    Task { await camera.start() }
+                } label: {
+                    Text("Try again")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, Theme.Space.medium)
+                        .padding(.vertical, 10)
+                }
+                .buttonStyle(.lumaPrimary)
+                .accessibilityIdentifier("camera-retry")
+            }
+            .padding(Theme.Space.medium)
+            .frame(maxWidth: 300)
+            .glassSurface(cornerRadius: Theme.Radius.card, overDark: true)
+            .padding(.horizontal, Theme.Space.screen)
+        }
+    }
+
+    // MARK: - Chrome
+
+    private var portraitChrome: some View {
+        VStack(spacing: 0) {
+            topBar
+            Spacer(minLength: 0)
+            portraitBottomBar
+        }
+        .padding(.horizontal, Theme.Space.screen)
+        .padding(.top, Theme.Space.tight)
+        .padding(.bottom, Theme.Space.small)
+    }
+
+    private var landscapeChrome: some View {
+        ZStack {
+            VStack(spacing: 0) {
+                topBar
+                if mode == .pro {
+                    ProControlsView(camera: camera, overlay: $overlay, landscape: true)
+                        .padding(.top, Theme.Space.tight)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Theme.Space.screen)
+            .padding(.top, Theme.Space.tight)
+
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                HStack(alignment: .bottom, spacing: Theme.Space.tight) {
+                    galleryButton
+                    Spacer(minLength: 0)
+                    VStack(alignment: .trailing, spacing: 6) {
+                        ModeSwitch(mode: $mode)
+                            .padding(4)
+                            .glassSurface(cornerRadius: 22, overDark: true)
+                        ShutterButton(isBusy: isBusy) {
+                            takePhoto()
+                        }
+                    }
+                }
+                .padding(.horizontal, Theme.Space.tight)
+                .padding(.bottom, Theme.Space.tight)
+            }
+
+            VStack(spacing: 6) {
+                Spacer(minLength: 0)
+                if shouldShowPreflight {
+                    preflightStrip
+                }
+                if camera.lenses.count > 1 {
+                    lensRail
+                }
+                ModeRail(selection: $captureMode, budget: camera.budget)
+            }
+            .frame(maxWidth: 420)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.horizontal, Theme.Space.screen)
+            .padding(.bottom, Theme.Space.small)
+        }
+    }
+
+    private var portraitBottomBar: some View {
+        VStack(spacing: Theme.Space.small) {
+            if mode == .pro {
+                ProControlsView(camera: camera, overlay: $overlay, landscape: false)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            if camera.lenses.count > 1 {
+                lensRail
+            }
+            ModeRail(selection: $captureMode, budget: camera.budget)
+            if shouldShowPreflight {
+                preflightStrip
+            }
+            HStack(alignment: .center) {
+                galleryButton
+                    .frame(minWidth: 88, alignment: .leading)
+                Spacer(minLength: 0)
+                ShutterButton(isBusy: isBusy) {
+                    takePhoto()
+                }
+                Spacer(minLength: 0)
+                ModeSwitch(mode: $mode)
+                    .frame(minWidth: 88, alignment: .trailing)
+            }
+            .padding(.horizontal, Theme.Space.tight)
+            .padding(.vertical, Theme.Space.small)
+            .glassSurface(cornerRadius: 32, overDark: true)
+        }
     }
 
     // MARK: - Top bar
 
     private var topBar: some View {
-        VStack(spacing: Theme.Space.tight) {
-            HStack(spacing: Theme.Space.tight) {
+        HStack(spacing: Theme.Space.tight) {
+            if camera.capabilities.hasFlash {
                 Button {
                     cycleFlash()
                 } label: {
@@ -178,183 +376,129 @@ struct CameraView: View {
                         .glassSurface(cornerRadius: 22, overDark: true)
                 }
                 .buttonStyle(.plain)
-                .disabled(camera.capabilities.hasFlash == false)
-                .opacity(camera.capabilities.hasFlash ? 1 : 0.4)
                 .accessibilityLabel("Flash, \(camera.flashSetting.title)")
-
-                Button {
-                    cycleFormat()
-                } label: {
-                    Text(settings.outputFormat.shortTitle)
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(settings.outputFormat == .heif ? .white : Theme.accent)
-                        .frame(height: 44)
-                        .padding(.horizontal, 12)
-                        .glassSurface(cornerRadius: 22, overDark: true)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("File format, \(settings.outputFormat.title)")
-
-                if camera.capabilities.hasTorch {
-                    TorchButton(camera: camera)
-                }
-
-                Spacer()
-
-                if settings.showHistogram, camera.histogram.isEmpty == false {
-                    LiveHistogram(bins: camera.histogram, tint: .white)
-                        .frame(width: 64, height: 26)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
-                        .glassSurface(cornerRadius: 14, overDark: true)
-                        .accessibilityLabel("Live histogram")
-                }
-
-                Button {
-                    activeSheet = .settings
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .glassSurface(cornerRadius: 22, overDark: true)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Settings")
             }
 
-            HStack(spacing: Theme.Space.tight) {
-                if camera.lenses.count > 1 {
-                    LensRail(lenses: camera.lenses,
-                             selected: camera.selectedLensID,
-                             zoom: zoom) { lens in
-                        Haptics.select()
-                        Task {
-                            await camera.selectLens(lens)
-                            zoom = 1
-                        }
+            if camera.capabilities.hasTorch {
+                TorchButton(camera: camera)
+            }
+
+            Button {
+                cycleTimer()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "timer")
+                        .font(.system(size: 13, weight: .semibold))
+                    if settings.timerSeconds > 0 {
+                        Text("\(settings.timerSeconds)s")
+                            .font(.system(size: 11, weight: .bold).monospacedDigit())
                     }
                 }
+                .foregroundStyle(settings.timerSeconds > 0 ? Theme.accent : .white)
+                .padding(.horizontal, 12)
+                .frame(minWidth: 44)
+                .frame(height: 44)
+                .glassSurface(cornerRadius: 22, overDark: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(settings.timerSeconds > 0 ? "Timer \(settings.timerSeconds) seconds" : "Timer off")
 
-                Spacer()
+            Spacer(minLength: 0)
 
-                Button {
-                    Haptics.select()
-                    let all = CinemaOverlay.allCases
-                    let index = all.firstIndex(of: overlay) ?? 0
-                    overlay = all[(index + 1) % all.count]
-                    camera.setOverlay(overlay)
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: overlay.symbol)
-                            .font(.system(size: 12, weight: .semibold))
-                        if overlay != .off {
-                            Text(overlay.shortTitle)
-                                .font(.system(size: 10, weight: .bold))
-                        }
-                    }
-                    .foregroundStyle(overlay == .off ? .white : Theme.accent)
-                    .frame(height: 32)
-                    .padding(.horizontal, 10)
-                    .glassSurface(cornerRadius: 16, overDark: true)
-                    .frame(height: 44)
-                    .contentShape(Rectangle())
+            if settings.showHistogram, camera.histogram.isEmpty == false {
+                LiveHistogram(bins: camera.histogram, tint: .white)
+                    .frame(width: 64, height: 26)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .glassSurface(cornerRadius: 19, overDark: true)
+                    .accessibilityLabel("Live histogram")
+            }
+
+            Button {
+                Haptics.tap()
+                activeSheet = .settings
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .glassSurface(cornerRadius: 22, overDark: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Settings")
+        }
+    }
+
+    private var galleryButton: some View {
+        Button {
+            Haptics.tap()
+            activeSheet = .gallery
+        } label: {
+            GalleryThumbnail(shot: library.shots.first, library: library)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Gallery, \(library.shots.count) photos")
+    }
+
+    private var lensRail: some View {
+        LensRail(lenses: camera.lenses,
+                 selected: camera.selectedLensID,
+                 zoom: zoom) { lens in
+            Haptics.select()
+            pinchStartZoom = nil
+            Task {
+                let selected = await camera.selectLens(lens)
+                zoom = 1
+                if selected == false {
+                    showToast("That lens could not be selected.")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Cinema overlay, \(overlay.title)")
-
-                Button {
-                    cycleTimer()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "timer")
-                            .font(.system(size: 12, weight: .semibold))
-                        if settings.timerSeconds > 0 {
-                            Text("\(settings.timerSeconds)s")
-                                .font(.system(size: 11, weight: .bold).monospacedDigit())
-                        }
-                    }
-                    .foregroundStyle(settings.timerSeconds > 0 ? Theme.accent : .white)
-                    .frame(height: 32)
-                    .padding(.horizontal, 10)
-                    .glassSurface(cornerRadius: 16, overDark: true)
-                    .frame(height: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(settings.timerSeconds > 0 ? "Timer \(settings.timerSeconds) seconds" : "Timer off")
             }
         }
     }
 
-    // MARK: - Bottom bar
+    private var captureBaseSeconds: Double {
+        let live = camera.liveShutter > 0 ? camera.liveShutter : 1.0 / 60.0
+        return min(max(live, 1.0 / 500.0), 1.0 / 40.0)
+    }
 
-    private var bottomBar: some View {
-        VStack(spacing: Theme.Space.small) {
-            if mode == .pro {
-                ProControlsView(settings: settings, camera: camera)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-
-            ModeRail(selection: $captureMode, budget: camera.budget)
-
-            preflightStrip
-
-            HStack(alignment: .center) {
-                Button {
-                    activeSheet = .gallery
-                } label: {
-                    GalleryThumbnail(shot: library.shots.first, library: library)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Gallery, \(library.shots.count) photos")
-
-                Spacer()
-
-                ShutterButton(isBusy: isCapturing || isDeveloping) {
-                    takePhoto()
-                }
-
-                Spacer()
-
-                VStack(spacing: 6) {
-                    ModeSwitch(mode: $mode)
-                    Text(mode == .pro ? "MANUAL" : "AUTO")
-                        .font(.system(size: 8, weight: .bold))
-                        .tracking(1.1)
-                        .foregroundStyle(.white.opacity(0.6))
-                }
-            }
-            .padding(.horizontal, Theme.Space.tight)
-            .padding(.vertical, Theme.Space.small)
-            .glassSurface(cornerRadius: 32, overDark: true)
-        }
+    private var shouldShowPreflight: Bool {
+        captureMode != .photo || camera.budget.reason != nil
     }
 
     /// The cost of the selected mode, stated before it starts.
     private var preflightStrip: some View {
-        let base = camera.liveShutter > 0 ? camera.liveShutter : 1.0 / 60.0
+        let base = captureBaseSeconds
         let frames = camera.budget.frameCount(for: captureMode)
-        let text: String
+        let reason = camera.budget.reason
+        let headline: String
         if captureMode == .photo {
-            text = "1 frame · \(Format.shutter(base)) · Luma engine"
+            headline = reason ?? ""
         } else {
-            let shutter = captureMode.longestExposure > 0 ? captureMode.longestExposure : base
-            text = "\(frames) frames · \(Format.shutter(shutter)) each · \(captureMode.durationText(baseSeconds: base, frames: frames))"
+            let maxSeconds = max(0.04, camera.capabilities.slowestShutter)
+            let steps = captureMode.steps(baseSeconds: base,
+                                          iso: max(camera.liveISO, 50),
+                                          minSeconds: 1.0 / 8000.0,
+                                          maxSeconds: maxSeconds)
+            let shutter = steps.first?.seconds ?? captureMode.longestExposure
+            headline = "\(frames) frame\(frames == 1 ? "" : "s") · \(Format.shutter(shutter)) each · \(captureMode.durationText(baseSeconds: base, frames: frames))"
         }
         return VStack(spacing: 2) {
-            Text(text)
-                .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                .foregroundStyle(.white.opacity(0.85))
-            if let reason = camera.budget.reason {
+            if headline.isEmpty == false {
+                Text(headline)
+                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(captureMode == .photo ? Theme.warning : .white.opacity(0.85))
+                    .multilineTextAlignment(.center)
+            }
+            if let reason, captureMode != .photo {
                 Text(reason)
                     .font(.system(size: 9, weight: .medium))
                     .foregroundStyle(Theme.warning)
                     .multilineTextAlignment(.center)
-            } else if captureMode.needsTripod {
-                Text("A tripod or a steady rest gives the best result.")
+            } else if captureMode.needsTripod, reason == nil {
+                Text("Keep the phone still. A tripod gives the best result.")
                     .font(.system(size: 9, weight: .medium))
                     .foregroundStyle(.white.opacity(0.55))
+                    .multilineTextAlignment(.center)
             }
         }
         .padding(.horizontal, 12)
@@ -362,6 +506,20 @@ struct CameraView: View {
         .background(Capsule().fill(.black.opacity(0.35)))
         .overlay(Capsule().strokeBorder(.white.opacity(0.10), lineWidth: 0.6))
         .accessibilityElement(children: .combine)
+    }
+
+    // MARK: - Developing, countdown and toast
+
+    private var developingBlocker: some View {
+        ZStack {
+            Color.black.opacity(0.45)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture {}
+            developingOverlay
+        }
+        .transition(.opacity)
+        .zIndex(20)
     }
 
     private var developingOverlay: some View {
@@ -391,6 +549,42 @@ struct CameraView: View {
                 .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
                     .strokeBorder(.white.opacity(0.16), lineWidth: 0.7))
         }
+        .padding(.horizontal, Theme.Space.screen)
+    }
+
+    private func countdownOverlay(_ value: Int) -> some View {
+        VStack(spacing: Theme.Space.medium) {
+            Text("\(value)")
+                .font(.system(size: 96, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.5), radius: 12)
+                .transition(.scale(scale: 1.4).combined(with: .opacity))
+            Button {
+                Haptics.tap()
+                captureTask?.cancel()
+            } label: {
+                Text("Cancel")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 22)
+                    .frame(minHeight: 44)
+                    .background(Capsule().fill(.black.opacity(0.5)))
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 0.7))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Cancel timer")
+            .accessibilityIdentifier("cancel-timer")
+        }
+    }
+
+    private func toastView(_ text: String, isLandscape: Bool) -> some View {
+        VStack(spacing: 0) {
+            ToastPill(text: text)
+                .padding(.top, isLandscape ? (mode == .pro ? 184 : 60) : 60)
+            Spacer(minLength: 0)
+        }
+        .transition(.opacity.combined(with: .move(edge: .top)))
+        .allowsHitTesting(false)
     }
 
     private var emptyCameraState: some View {
@@ -404,6 +598,7 @@ struct CameraView: View {
             Text("Allow Camera for Luma in iPhone Settings.")
                 .font(.subheadline)
                 .foregroundStyle(Theme.textSecondary)
+                .multilineTextAlignment(.center)
             Button {
                 Haptics.tap()
                 permissions.openSettings()
@@ -416,6 +611,7 @@ struct CameraView: View {
             .buttonStyle(.lumaPrimary)
             .padding(.top, Theme.Space.tight)
         }
+        .padding(Theme.Space.screen)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(hex: 0x0A0C10))
     }
@@ -429,15 +625,8 @@ struct CameraView: View {
         case .on: camera.flashSetting = .auto
         case .auto: camera.flashSetting = .off
         }
-    }
-
-    private func cycleFormat() {
-        Haptics.select()
-        let all = OutputFormat.allCases
-        guard let index = all.firstIndex(of: settings.outputFormat) else { return }
-        settings.outputFormat = all[(index + 1) % all.count]
-        if settings.outputFormat != .heif, camera.capabilities.hasRaw == false {
-            toast = "This iPhone does not offer Bayer RAW. Luma will save its processed HEIF."
+        if camera.flashSetting != .off, camera.isTorchOn {
+            camera.setTorch(false)
         }
     }
 
@@ -466,28 +655,38 @@ struct CameraView: View {
     }
 
     private func takePhoto() {
-        guard isCapturing == false, isDeveloping == false else { return }
+        guard isBusy == false else { return }
         guard permissions.cameraAllowed else {
-            toast = "Allow Camera access first."
+            showToast("Allow Camera access first.")
             permissions.openSettings()
             return
         }
-        Task { await runCapture() }
+        isShooting = true
+        captureTask = Task { await runCapture() }
     }
 
     @MainActor
     private func runCapture() async {
-        isCapturing = true
-        defer { isCapturing = false }
+        defer {
+            isShooting = false
+            countdown = nil
+            captureTask = nil
+        }
 
         if settings.timerSeconds > 0 {
             for remaining in stride(from: settings.timerSeconds, through: 1, by: -1) {
+                if Task.isCancelled { return }
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { countdown = remaining }
                 Haptics.tap()
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                do {
+                    try await Task.sleep(nanoseconds: 1_000_000_000)
+                } catch {
+                    return
+                }
             }
             countdown = nil
         }
+        if Task.isCancelled { return }
 
         Haptics.shutter()
         stage = "Capturing"
@@ -515,26 +714,27 @@ struct CameraView: View {
                 progress = value
                 stage = text
             }
-            lastShot = shot
             isDeveloping = false
             Haptics.success()
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                toast = "\(shot.pixelText) · \(shot.megapixelText) · \(shot.developMilliseconds) ms"
-            }
-            hideToastLater()
+            let message = shot.assetIdentifier != nil
+                ? "Saved to Photos"
+                : "Saved in Luma. Allow Photos to add it to your library."
+            showToast(message)
         } catch {
             isDeveloping = false
             Haptics.error()
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                toast = error.localizedDescription
-            }
-            hideToastLater()
+            showToast(error.localizedDescription)
         }
     }
 
-    private func hideToastLater() {
-        Task {
+    private func showToast(_ text: String) {
+        toastTask?.cancel()
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+            toast = text
+        }
+        toastTask = Task {
             try? await Task.sleep(nanoseconds: 3_400_000_000)
+            guard Task.isCancelled == false else { return }
             withAnimation(.easeOut(duration: 0.3)) { toast = nil }
         }
     }
@@ -549,8 +749,9 @@ private struct ModeRail: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                ForEach(CaptureMode.allCases) { mode in
+                ForEach(CaptureMode.featured) { mode in
                     let active = mode == selection
+                    let frames = budget.frameCount(for: mode)
                     Button {
                         Haptics.select()
                         withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
@@ -563,7 +764,7 @@ private struct ModeRail: View {
                             Text(mode.shortTitle)
                                 .font(.system(size: 11, weight: active ? .bold : .medium))
                             if mode.frameCount > 1 {
-                                Text("\(budget.frameCount(for: mode))")
+                                Text("\(frames)")
                                     .font(.system(size: 9, weight: .bold).monospacedDigit())
                                     .foregroundStyle(active ? Theme.onAccent.opacity(0.7) : .white.opacity(0.5))
                             }
@@ -576,7 +777,8 @@ private struct ModeRail: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(mode.title), \(mode.frameCount) frames")
+                    .accessibilityLabel("\(mode.title), \(frames) frame\(frames == 1 ? "" : "s")")
+                    .accessibilityIdentifier("mode-\(mode.rawValue)")
                     .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
                 }
             }
@@ -597,22 +799,21 @@ private struct ModeRail: View {
 
 private struct TorchButton: View {
     @ObservedObject var camera: CameraController
-    @State private var isOn = false
 
     var body: some View {
         Button {
             Haptics.tap()
-            isOn.toggle()
-            camera.setTorch(isOn)
+            camera.setTorch(camera.isTorchOn == false)
         } label: {
-            Image(systemName: isOn ? "flashlight.on.fill" : "flashlight.off.fill")
+            Image(systemName: camera.isTorchOn ? "flashlight.on.fill" : "flashlight.off.fill")
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(isOn ? Theme.accent : .white)
+                .foregroundStyle(camera.isTorchOn ? Theme.accent : .white)
                 .frame(width: 44, height: 44)
                 .glassSurface(cornerRadius: 22, overDark: true)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(isOn ? "Torch on" : "Torch off")
+        .accessibilityLabel(camera.isTorchOn ? "Torch on" : "Torch off")
+        .accessibilityAddTraits(camera.isTorchOn ? [.isButton, .isSelected] : .isButton)
     }
 }
 
@@ -666,7 +867,7 @@ private struct ModeSwitch: View {
                 ForEach(CameraView.CameraMode.allCases, id: \.self) { item in
                     Button {
                         Haptics.select()
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { mode = item }
+                        mode = item
                     } label: {
                         Text(item.rawValue)
                             .font(.system(size: 10, weight: mode == item ? .bold : .medium))
@@ -679,10 +880,12 @@ private struct ModeSwitch: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(item.rawValue)
+                    .accessibilityIdentifier("camera-mode-\(item == .pro ? "pro" : "auto")")
                     .accessibilityAddTraits(mode == item ? [.isButton, .isSelected] : .isButton)
                 }
             }
         }
+        .fixedSize(horizontal: true, vertical: false)
     }
 }
 
@@ -703,6 +906,7 @@ private struct GalleryThumbnail: View {
             }
         }
         .frame(width: 48, height: 48)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.ultraThinMaterial))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
             .strokeBorder(.white.opacity(0.28), lineWidth: 0.8))
@@ -758,8 +962,9 @@ private struct ToastPill: View {
             .multilineTextAlignment(.center)
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(Capsule().fill(.black.opacity(0.55)))
+            .background(Capsule().fill(.black.opacity(0.62)))
             .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 0.7))
             .padding(.horizontal, Theme.Space.screen)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }

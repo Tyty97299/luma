@@ -17,6 +17,10 @@ enum ShotPipeline {
         let reference = bundle.frames[min(max(bundle.referenceIndex, 0), bundle.frames.count - 1)]
         let output = FileManager.default.temporaryDirectory
             .appendingPathComponent("luma-final-\(UUID().uuidString).heic")
+        defer {
+            try? FileManager.default.removeItem(at: output)
+            discardCaptureFrames(bundle)
+        }
 
         let lensID = camera.currentLensID
         let zoom = camera.currentLensZoom
@@ -26,8 +30,8 @@ enum ShotPipeline {
                                          look: settings.look,
                                          denoise: denoise,
                                          detail: settings.detail,
-                                         hdrEnabled: settings.hdrStack,
-                                         nightEnabled: settings.nightStack,
+                                         hdrEnabled: true,
+                                         nightEnabled: true,
                                          manualKelvin: camera.useManualWhiteBalance ? camera.manualKelvin : nil,
                                          outputURL: output,
                                          mode: bundle.mode,
@@ -66,6 +70,17 @@ enum ShotPipeline {
                                       keepRaw: settings.keepRawForReDevelop,
                                       metrics: developed.metrics,
                                       mode: bundle.mode)
+    }
+
+    /// Remove temporary capture folders when a shot is saved or discarded.
+    /// Kept RAW frames have already been copied to Application Support.
+    static func discardCaptureFrames(_ bundle: CaptureBundle) {
+        let fileManager = FileManager.default
+        let tempPath = fileManager.temporaryDirectory.standardizedFileURL.path
+        let folders = Set(bundle.frames.map { $0.url.deletingLastPathComponent().standardizedFileURL })
+        for folder in folders where folder.path.hasPrefix(tempPath) && folder.lastPathComponent.hasPrefix("luma-") {
+            try? fileManager.removeItem(at: folder)
+        }
     }
 
     /// The capture connection already turns processed HEIC frames upright, so

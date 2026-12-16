@@ -44,8 +44,6 @@ final class LumaSettings: ObservableObject {
     @Published var autoDenoise: Bool { didSet { save() } }
     /// Shoot three stills and keep the sharpest. Off by default.
     @Published var bestShot: Bool { didSet { save() } }
-    @Published var hdrStack: Bool { didSet { save() } }
-    @Published var nightStack: Bool { didSet { save() } }
     @Published var outputFormat: OutputFormat { didSet { save() } }
     @Published var maxResolution: Bool { didSet { save() } }
     @Published var grid: Bool { didSet { save() } }
@@ -67,8 +65,6 @@ final class LumaSettings: ObservableObject {
         var detail: Double?
         var autoDenoise: Bool
         var bestShot: Bool?
-        var hdrStack: Bool
-        var nightStack: Bool
         var outputFormat: String
         var maxResolution: Bool
         var grid: Bool
@@ -87,8 +83,6 @@ final class LumaSettings: ObservableObject {
         detail = 0.5
         autoDenoise = true
         bestShot = false
-        hdrStack = true
-        nightStack = true
         outputFormat = .heif
         maxResolution = true
         grid = false
@@ -107,8 +101,6 @@ final class LumaSettings: ObservableObject {
         detail = stored.detail ?? 0.5
         autoDenoise = stored.autoDenoise
         bestShot = stored.bestShot ?? false
-        hdrStack = stored.hdrStack
-        nightStack = stored.nightStack
         outputFormat = OutputFormat(rawValue: stored.outputFormat) ?? .heif
         maxResolution = stored.maxResolution
         grid = stored.grid
@@ -136,8 +128,6 @@ final class LumaSettings: ObservableObject {
                             detail: detail,
                             autoDenoise: autoDenoise,
                             bestShot: bestShot,
-                            hdrStack: hdrStack,
-                            nightStack: nightStack,
                             outputFormat: outputFormat.rawValue,
                             maxResolution: maxResolution,
                             grid: grid,

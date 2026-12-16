@@ -4,8 +4,9 @@ An iPhone camera with its own RAW development and its own photo engine, built to
 beat the iPhone Camera app on fine detail, high-contrast scenes and control.
 Liquid Glass, on device, no network, no account, no ads.
 
-Version line: 1.0.x. No release is published tonight; the owner installs a build
-tomorrow. CI publishes only on a tag or a manual run with `publish = true`.
+Version line: 1.0.x. The latest published build is GitHub Release v1.0.1 (pass
+10, commit `712dc84`). The pass 11 changes on `fix/camera-landscape` are not
+released yet. CI publishes only on a tag or a manual run with `publish = true`.
 
 ## What it does
 
@@ -36,30 +37,39 @@ tomorrow. CI publishes only on a tag or a manual run with `publish = true`.
 
 ## Modes
 
-Each mode states its frame count, shutter and duration before it starts.
+The main camera rail shows four modes for everyday use: Photo, Night, Night
+Portrait and Long Exposure. Astro and Bright Night stay in the engine and the
+tests, but they do not crowd the main screen. Night, Night Portrait and Long
+Exposure state their frame count, shutter and duration before they start.
 
 | Mode | Frames | Merge | Notes |
 | --- | --- | --- | --- |
 | Photo | 1 | none | Fastest path |
 | Night | 5 | mean | Hand-held, short frames |
 | Night Portrait | 5 | mean | Face-aware tone map |
-| Astro | 7 | star | Tripod, dark subtraction, star-safe denoise |
 | Long Exposure | 7 | lighten | Light trails, smooth water |
-| Bright Night | 3 | fuse | Hard shadow lift, sky kept dark |
+| Astro | 7 | star | Engine and test mode; tripod, dark subtraction, star-safe denoise |
+| Bright Night | 3 | fuse | Engine and test mode; hard shadow lift, sky kept dark |
 
 ## Screens
 
-- Viewfinder with floating glass chrome: flash, format, torch, lens rail, cinema
-  overlay, timer, live histogram, gallery, mode rail, shutter. Chrome fades after
-  five seconds.
-- Pro panel: ISO, shutter, focus, white balance in Kelvin, exposure bias.
+- Portrait viewfinder: simple glass chrome with Flash, Torch, Timer, Histogram
+  (when on in Settings) and Settings at the top; mode rail, lens rail,
+  preflight strip, gallery, shutter and Auto/Pro switch at the bottom. Format is
+  in Settings and the cinema overlay is in the Pro panel, so the main screen
+  stays clear.
+- Landscape viewfinder: top bar along the top edge; the Pro panel becomes a
+  horizontal strip below it; Gallery sits bottom-left; the Auto/Pro switch and
+  shutter sit bottom-right; the mode rail, lens rail and preflight strip sit in
+  the bottom centre. Controls stay inside the safe area and clear of the shutter.
+- Pro panel: ISO, shutter, focus, white balance in Kelvin, exposure bias and
+  cinema overlays (focus peaking, zebras, false colour). Overlays never change
+  the saved photo. File format (HEIF or RAW) is in Settings.
 - Tap to focus (then hold), pinch zoom, grid, level, self-timer.
-- Cinema overlays: focus peaking, zebras, false colour. They never change the
-  saved photo.
 - Gallery with pinch zoom, the file's real EXIF, re-develop, share, delete.
-- Settings with the measured capability list, calibration, timelapse, and the
-  engine report (demosaic path, thermal state, shutter lag, preview buffer, last
-  measured engine run).
+- Settings: Look, Output (RAW only when this iPhone offers it), Camera screen,
+  Tools (timelapse, calibration, Compare), Permissions, and two collapsed
+  groups for the photo engine and measured device limits.
 - Compare: one Luma photo and one Camera photo, split slider, three measurements
   on equal pixels, and a saved tuning log.
 
@@ -82,12 +92,18 @@ files, so the tests cannot drift from the app.
 
 ## CI
 
-`.github/workflows/build-ipa.yml` is GlassData's workflow, adapted: it runs on
-`macos-26`, runs `swift test` on the pure maths, builds unsigned, checks the
-camera and photo library strings and the compiled `default.metallib` in the
-bundle, packs `Payload/Luma.app` into `Luma-unsigned.ipa`, and uploads it as an
-artifact. A release is created only on a tag push or a manual run with
-`publish = true`.
+`.github/workflows/build-ipa.yml` runs on `macos-26`, runs `swift test` on the
+pure maths, builds unsigned, checks the camera and photo library strings and the
+compiled `default.metallib` in the bundle, packs `Payload/Luma.app` into
+`Luma-unsigned.ipa`, and uploads it as an artifact. A release is created only
+on a tag push or a manual run with `publish = true`.
+
+`.github/workflows/simulator.yml` builds the app and UI tests for an iPhone
+simulator, checks the main screens, camera-denied and photos-denied states, and
+exports 14 screenshots. `.github/workflows/landscape.yml` rotates the simulator
+to landscape, proves the Auto and Pro controls stay on screen and hittable, and
+exports two landscape screenshots. It runs on changes to app code and tests on
+`main`, and can be started by hand.
 
 ## Install
 
@@ -128,11 +144,12 @@ docs/            roadmap, engine notes, decisions
   wins in the very darkest scenes.
 - App Groups are unreliable on a free Apple ID. Luma keeps everything in its own
   container and needs no group.
-- **Build state:** the Swift and Metal in this repository have not been compiled
-  by the author. There was no Xcode, no Metal compiler and no phone in the
-  workspace. `docs/COMPILE-AUDIT.md` records what was checked by reading and what
-  could not be. The first real compile is CI's; the maths tests run there first.
+- **Build state:** GitHub Actions compiles the app with 0 Luma warnings, runs
+  the maths and picture tests, runs the UI tests on an iPhone simulator, and
+  builds the unsigned IPA. `docs/COMPILE-AUDIT.md` records what was verified and
+  what could not be. There is no physical iPhone in the loop yet.
 - Nothing in this build has been measured on a phone yet. The numbers the app
   shows come from the device at runtime, and the measurement switch must be on
   for the engine figures; the A/B log is how the engine gets tuned once the owner
-  installs it.
+  installs it. Live capture, focus and zoom, the engine on real sensor frames,
+  Photos save and all four capture orientations remain unverified on hardware.

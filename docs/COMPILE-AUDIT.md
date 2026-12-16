@@ -1,15 +1,131 @@
-# Compile audit — v1.0.0, pass 10
+# Compile audit — pass 11
 
-**The app compiles with zero Luma compiler warnings under complete concurrency
-checking, the maths and picture tests pass, the unsigned IPA builds, and a CI
-simulator job boots an iPhone simulator, launches Luma, reaches the screens by
-accessibility and saves a screenshot of each one.** Final green simulator run
-**49590149019** (commit `712dc84`, macOS 26, Xcode 26.6) and final green build
-run **49580860648** (commit `52586ea`, same code as `712dc84` except docs)
-completed `success`. The build log has **0 Luma compiler warnings** (1
-AppIntents tooling notice). The simulator build log has 0 Swift warnings (12
-asset-catalog AppIcon notices because the IPA job draws those icons, and 2
-AppIntents notices). Version is 1.0.0. No tag and no release were created.
+**On `fix/camera-landscape`, the app compiles, the maths and picture tests pass,
+the unsigned IPA builds, and the CI simulator jobs pass the main-screen,
+permission and landscape UI tests.** Final app-code checks on the branch: build
+**49686845481** (commit `1e1d5a5`), simulator **49686845365** (commit `1e1d5a5`,
+three existing tests) and landscape **49701915355** (commit `77cece8`, final app
+code with the lifecycle fixes and preview overlays hidden until the camera
+runs). The merge to `main` runs the final tree through the build, simulator and
+landscape workflows. The latest published release remains v1.0.1 from pass 10;
+pass 11 is not released. Pass 10's detailed record is kept at the end of this
+file for history.
+
+## 1. Pass 11 changes
+
+- **Fewer camera options.** The main mode rail shows four modes: Photo, Night,
+  Night Portrait and Long Exposure (`CaptureMode.featured`). Astro and Bright
+  Night stay in the engine and tests. The top bar keeps Flash, Torch, Timer,
+  Histogram (when enabled) and Settings. Format moved to Settings; the cinema
+  overlay moved to the Pro panel.
+- **Landscape layout.** `CameraView` checks the window aspect and uses
+  `landscapeChrome`: top bar at the top, a horizontal `ProControlsView` below
+  it, Gallery bottom-left, Auto/Pro switch and shutter bottom-right, and the
+  mode rail, lens rail and preflight strip in the bottom centre. In landscape
+  the camera error card is one horizontal dark card in Auto and Pro: centered in
+  Auto and shifted down between the Pro panel and the bottom mode rail in Pro.
+  It uses a plain dark fill and hairline border rather than Liquid Glass because
+  the glass version drew floating artifacts near the panel in simulator
+  screenshots.
+- **Capture and library fixes.** `CameraController` rejects a session whose
+  input cannot be added, rolls back a lens switch that cannot be completed,
+  turns the torch off on lens change and backgrounding, keeps torch state
+  honest, clears `lastError` on restart, updates both output connections when
+  the orientation changes (`updateOrientation()`), and uses one automatic
+  balanced frame when a reduced Bright Night budget cannot fit the full ladder.
+  `CameraController` also guards `start()` against re-entry, returns a result
+  from `selectLens` so `CameraView` shows a toast when a lens cannot be
+  selected, and removes losing best-shot capture folders. `LumaApp` stops the
+  session in the background and refreshes permissions and orientation when
+  active again. `ShotPipeline` deletes temporary capture folders after saving
+  or discarding a bundle (also used when an intervalometer task is cancelled
+  after capture). `ShotLibrary` stores orientation, roll and mode with kept RAW
+  frames, clamps the saved reference index on reload, and decodes thumbnails
+  with ImageIO. `MetricsCalculator` reads image data directly and `ImageMetrics`
+  is `Sendable`. The unused legacy HDR/Night settings were removed; the engine
+  receives `hdrEnabled: true` and `nightEnabled: true` in `ShotPipeline` as it
+  did for new installs.
+- **Public-facing states.** The permission card scrolls when it does not fit
+  (`ViewThatFits`). Settings puts Look, Output (RAW hidden when unsupported),
+  Camera screen, Tools and Permissions first; the photo-engine and
+  device-limit groups start collapsed. Compare, Gallery, Intervalometer, Pro
+  controls and copy were simplified so each state shows one clear action.
+- **Tests.** The UI suite checks the four featured modes and adds
+  `testLandscapeCamera`: it rotates to landscape, asserts the Auto controls and
+  mode chips, opens Pro, asserts the Pro controls and the error-card frame
+  separation, exports `13-landscape-camera.png` and `14-landscape-pro.png`,
+  switches back to Auto, rotates to the other landscape direction and asserts
+  the main controls again, then returns to portrait. `.github/workflows/landscape.yml`
+  runs that test on app changes to `main` and by manual start.
+
+## 2. Pass 11 evidence
+
+- **Build run 49686845481** (commit `1e1d5a5`): `success`. Engine maths and
+  picture tests pass (93 tests); unsigned iOS app builds; IPA artifact
+  uploaded; build log has 0 Luma compiler warnings and 1 AppIntents tooling
+  notice. Later app-code edits are compiled by the simulator build in the
+  landscape runs and by the merge run on `main`.
+- **Simulator run 49686845365** (commit `1e1d5a5`): `success`. The three existing
+  UI tests pass (main screens, camera denied, photos denied) and export 14
+  screenshots (`00-cold-launch` to `12-photos-denied-settings`).
+- **Landscape run 49701915355** (commit `77cece8`): `success`.
+  `testLandscapeCamera` passes, including both landscape directions, the four
+  mode chips, the Pro sliders, and the error-card frame checks; it exports
+  `13-landscape-camera.png` and `14-landscape-pro.png`.
+- **Sequence of landscape runs:** run 49686891371 on `33aacd0` passed and its
+  screenshots exposed the Pro panel overlapping the camera error card. A first
+  72-point offset (run 49690780929 on `4c6ca73`) moved the card off the panel
+  but into the mode rail. Run 49693000734 on `f802a27` (app code `0848d82`) used
+  a compact horizontal card; geometry was clear, but its screenshots showed the
+  level indicator and Liquid Glass artifacts behind the card. Run 49695238443 on
+  `e36fa83` kept one horizontal card but still showed those artifacts. Run
+  49698129268 on `cb087cf` replaced the landscape card glass with a plain dark
+  card, which exposed the level indicator behind it. Run 49701915355 on
+  `77cece8` hides the grid, level indicator, focus layer and cinema overlay
+  until `camera.isRunning`; the level indicator no longer appears behind the
+  error card. An earlier dispatch of this fix (49700268619) was cancelled before
+  the test step when a newer dispatch replaced it and is not counted.
+
+### Screenshots viewed
+
+- From branch simulator run 49686845365: portrait `01-launch` showed four
+  modes, Timer, Settings, Auto/Pro and the camera error card when no camera
+  exists; `02-settings` showed the simplified Settings with collapsed advanced
+  groups. The same run exported the permission, denied, calibration and gallery
+  screenshots (`00` to `12`).
+- From branch landscape runs: 49686891371 showed the Auto layout clean and the
+  Pro panel overlapping the top of the camera error card; 49690780929 and
+  49693000734 showed the error card geometry changes; 49695238443 and
+  49698129268 exposed the level indicator and glass artifacts behind the card.
+- From final branch landscape run 49701915355: both
+  `13-landscape-camera.png` and `14-landscape-pro.png` were viewed. The Auto
+  layout is clean. In Pro, the horizontal Pro panel sits at the top, the dark
+  error card sits below it with no glass fragments, the Try again button is
+  clear of the Auto/Pro switch, and the mode rail sits at the bottom with no
+  overlap.
+
+### Still unverified
+
+- No physical iPhone test: live preview, capture, lens switching, torch, focus
+  and zoom, engine develop on real sensor frames, Photos save, and all four
+  capture orientations on hardware are not exercised. The simulator has no
+  camera, so the camera error card appears in screenshots instead of a preview.
+- Gallery with saved photos, photo detail, Develop again, Compare with two
+  photos, and Pro controls with a live camera are not viewed in pass 11.
+- Landscape screenshots were viewed only in landscape left on the iPhone 17e
+  simulator. The UI test also checks the main controls in landscape right, but
+  that direction has no saved screenshot. Compact-width iPhones, iPad layouts,
+  Dynamic Island safe areas and larger Dynamic Type sizes are not viewed.
+- VoiceOver, Dynamic Type size sweep and pixel-level contrast measurement were
+  not run.
+- Hardware measurement items in `docs/ROADMAP.md` remain open.
+
+---
+
+# Pass 10 record (historical)
+
+The sections below describe pass 10, which produced published release v1.0.1.
+They are kept as history and do not describe pass 11.
 
 ## 1. Simulator UI job
 

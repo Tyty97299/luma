@@ -8,14 +8,19 @@ struct CompareView: View {
     @ObservedObject var library: ShotLibrary
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var lumaShot: Shot?
     @State private var lumaImage: UIImage?
     @State private var appleItem: PhotosPickerItem?
     @State private var appleImage: UIImage?
+    @State private var appleData: Data?
     @State private var split: CGFloat = 0.5
     @State private var lumaMetrics: ImageMetrics?
     @State private var appleMetrics: ImageMetrics?
     @State private var isLoading = false
+    @State private var isMeasuring = false
+    @State private var measureTask: Task<Void, Never>?
+    @State private var loadMessage: String?
     @State private var records: [CompareRecord] = []
     @State private var logMessage: String?
 
@@ -49,6 +54,7 @@ struct CompareView: View {
                 Task { await loadApplePhoto(item) }
             }
             .task { loadLog() }
+            .onDisappear { measureTask?.cancel() }
         }
     }
 
@@ -136,7 +142,17 @@ struct CompareView: View {
             Text("The picker only reads the photo you choose. Luma makes no network call.")
                 .font(.caption2)
                 .foregroundStyle(Theme.textTertiary)
+            if let loadMessage {
+                Text(loadMessage)
+                    .font(.caption)
+                    .foregroundStyle(Theme.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+    }
+
+    private var comparisonHeight: CGFloat {
+        verticalSizeClass == .compact ? 260 : 420
     }
 
     private func comparison(_ luma: UIImage, _ apple: UIImage) -> some View {
@@ -168,7 +184,7 @@ struct CompareView: View {
                         }
                 )
             }
-            .frame(height: 420)
+            .frame(height: comparisonHeight)
             .background(Color.black)
             .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
 
@@ -237,13 +253,17 @@ struct CompareView: View {
                     .buttonStyle(.bordered)
                     .tint(Theme.accent)
                 }
-            } else {
+            } else if isMeasuring {
                 HStack(spacing: Theme.Space.tight) {
                     ProgressView().tint(Theme.accent)
                     Text("Measuring")
                         .font(.caption)
                         .foregroundStyle(Theme.textSecondary)
                 }
+            } else {
+                Text("These photos could not be measured. Try another pair.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
             }
         }
     }
@@ -286,26 +306,60 @@ struct CompareView: View {
     // MARK: - Loading
 
     private func selectLuma(_ shot: Shot) {
+        measureTask?.cancel()
         lumaShot = shot
-        lumaImage = UIImage(contentsOfFile: library.imageURL(for: shot).path)
-        measure()
+        guard let image = UIImage(contentsOfFile: library.imageURL(for: shot).path) else {
+            lumaImage = nil
+            lumaMetrics = nil
+            appleMetrics = nil
+            isMeasuring = false
+            loadMessage = "That Luma photo could not be opened."
+            return
+        }
+        lumaImage = image
+        loadMessage = nil
+        measureAsync()
     }
 
     private func loadApplePhoto(_ item: PhotosPickerItem) async {
         isLoading = true
         defer { isLoading = false }
         guard let data = try? await item.loadTransferable(type: Data.self),
-              let image = UIImage(data: data) else { return }
+              let image = UIImage(data: data) else {
+            loadMessage = "That photo could not be loaded. Try another."
+            return
+        }
         appleImage = image
-        measure()
+        appleData = data
+        loadMessage = nil
+        measureAsync()
     }
 
-    private func measure() {
-        guard let lumaImage, let appleImage,
-              let lumaCG = lumaImage.cgImage, let appleCG = appleImage.cgImage else { return }
-        let shortEdge = min(1600, min(max(lumaCG.width, lumaCG.height), max(appleCG.width, appleCG.height)))
-        lumaMetrics = MetricsCalculator.metrics(for: lumaImage, longEdge: shortEdge)
-        appleMetrics = MetricsCalculator.metrics(for: appleImage, longEdge: shortEdge)
+    /// Measure off the main thread so large photos never freeze the screen.
+    private func measureAsync() {
+        measureTask?.cancel()
+        guard let lumaImage, let lumaShot, let appleData,
+              let lumaCG = lumaImage.cgImage, let appleCG = appleImage?.cgImage else {
+            lumaMetrics = nil
+            appleMetrics = nil
+            isMeasuring = false
+            return
+        }
+        let lumaURL = library.imageURL(for: lumaShot)
+        let longEdge = min(1600, min(max(lumaCG.width, lumaCG.height), max(appleCG.width, appleCG.height)))
+        lumaMetrics = nil
+        appleMetrics = nil
+        isMeasuring = true
+        measureTask = Task {
+            let measured = await Task.detached(priority: .userInitiated) {
+                (MetricsCalculator.metrics(for: lumaURL, longEdge: longEdge),
+                 MetricsCalculator.metrics(forImageData: appleData, longEdge: longEdge))
+            }.value
+            guard !Task.isCancelled else { return }
+            lumaMetrics = measured.0
+            appleMetrics = measured.1
+            isMeasuring = false
+        }
     }
 
     // MARK: - Tuning log

@@ -27,6 +27,10 @@ enum CaptureMode: String, CaseIterable, Identifiable, Codable, Sendable {
     case longExposure
     case brightNight
 
+    /// The modes offered on the main camera screen. The other engine modes stay
+    /// available to tests and future tools, while everyday use stays simple.
+    static let featured: [CaptureMode] = [.photo, .night, .nightPortrait, .longExposure]
+
     var id: String { rawValue }
 
     var title: String {

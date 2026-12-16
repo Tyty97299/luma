@@ -13,6 +13,7 @@ struct IntervalometerView: View {
     @State private var interval: Double = 3
     @State private var count = 10
     @State private var isRunning = false
+    @State private var isStopping = false
     @State private var completed = 0
     @State private var message: String?
     @State private var task: Task<Void, Never>?
@@ -52,7 +53,7 @@ struct IntervalometerView: View {
                     Panel("Run") {
                         VStack(alignment: .leading, spacing: Theme.Space.small) {
                             HStack {
-                                Text(isRunning ? "Frame \(min(completed + 1, count)) of \(count)" : "Ready")
+                                Text(runStatus)
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(Theme.textPrimary)
                                 Spacer()
@@ -76,12 +77,14 @@ struct IntervalometerView: View {
                                         start()
                                     }
                                 } label: {
-                                    Label(isRunning ? "Stop" : "Start", systemImage: isRunning ? "stop.fill" : "play.fill")
+                                    Label(isStopping ? "Stopping" : (isRunning ? "Stop" : "Start"),
+                                          systemImage: isRunning ? "stop.fill" : "play.fill")
                                         .font(.subheadline.weight(.semibold))
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 10)
                                 }
                                 .buttonStyle(.lumaPrimary(tint: isRunning ? Theme.warning : Theme.accent))
+                                .disabled(isStopping)
                             }
                             Text("Keep the phone still. A tripod is best. The screen stays on while the run is active.")
                                 .font(.caption2)
@@ -103,17 +106,40 @@ struct IntervalometerView: View {
         }
     }
 
+    private var runStatus: String {
+        if isStopping { return "Stopping after this frame" }
+        if isRunning { return "Frame \(min(completed + 1, count)) of \(count)" }
+        if completed > 0 { return "Finished" }
+        return "Ready"
+    }
+
     private func start() {
-        guard isRunning == false else { return }
+        guard isRunning == false, isStopping == false else { return }
+        guard camera.isCapturing == false else {
+            message = "The camera is busy. Try again in a moment."
+            return
+        }
         isRunning = true
+        isStopping = false
         completed = 0
         message = nil
         UIApplication.shared.isIdleTimerDisabled = true
+        Haptics.tap()
         task = Task { @MainActor in
+            defer {
+                task = nil
+                isRunning = false
+                isStopping = false
+                UIApplication.shared.isIdleTimerDisabled = false
+            }
             for index in 0..<count {
                 if Task.isCancelled { break }
                 do {
                     let bundle = try await camera.captureIntervalFrame()
+                    if Task.isCancelled {
+                        ShotPipeline.discardCaptureFrames(bundle)
+                        break
+                    }
                     _ = try await ShotPipeline.developAndSave(bundle: bundle,
                                                               settings: settings,
                                                               camera: camera,
@@ -127,12 +153,14 @@ struct IntervalometerView: View {
                     break
                 }
                 if index < count - 1 {
-                    try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+                    do {
+                        try await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+                    } catch {
+                        break
+                    }
                 }
             }
-            isRunning = false
-            UIApplication.shared.isIdleTimerDisabled = false
-            if completed > 0 {
+            if completed > 0, message == nil {
                 Haptics.success()
                 message = "Saved \(completed) frame\(completed == 1 ? "" : "s")."
             }
@@ -140,9 +168,10 @@ struct IntervalometerView: View {
     }
 
     private func stop() {
-        task?.cancel()
-        task = nil
-        isRunning = false
+        guard isRunning else { return }
+        isStopping = true
         UIApplication.shared.isIdleTimerDisabled = false
+        task?.cancel()
+        Haptics.tap()
     }
 }

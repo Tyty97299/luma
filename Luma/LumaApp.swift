@@ -75,6 +75,7 @@ struct RootView: View {
                 }
             }
             await camera.start()
+            await camera.updateOrientation()
         }
         .onChange(of: showPermissionCard) { _, visible in
             if visible == false, permissions.cameraAllowed {
@@ -84,10 +85,20 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             // Returning from iPhone Settings: read the true status again and
             // start the camera if access was granted while the app was away.
-            guard phase == .active else { return }
-            permissions.refresh()
-            if permissions.cameraAllowed {
-                Task { await camera.start() }
+            // Going to the background stops the session to save power.
+            switch phase {
+            case .active:
+                permissions.refresh()
+                if permissions.cameraAllowed {
+                    Task {
+                        await camera.start()
+                        await camera.updateOrientation()
+                    }
+                }
+            case .background:
+                camera.stop()
+            default:
+                break
             }
         }
     }
@@ -99,6 +110,20 @@ private struct PermissionsCard: View {
     var dismiss: () -> Void
 
     var body: some View {
+        ViewThatFits(in: .vertical) {
+            cardContent
+            ScrollView(showsIndicators: false) {
+                cardContent
+            }
+        }
+        .frame(maxWidth: 480)
+        .padding(Theme.Space.large)
+        .glassSurface(cornerRadius: 32, overDark: true)
+        .shadow(color: .black.opacity(0.45), radius: 30, y: 16)
+        .padding(Theme.Space.screen)
+    }
+
+    private var cardContent: some View {
         VStack(alignment: .leading, spacing: Theme.Space.medium) {
             HStack(spacing: Theme.Space.small) {
                 Image(systemName: "camera.aperture")
@@ -140,10 +165,6 @@ private struct PermissionsCard: View {
             .disabled(permissions.isAsking)
             .accessibilityIdentifier("permissions-dismiss")
         }
-        .padding(Theme.Space.large)
-        .glassSurface(cornerRadius: 32, overDark: true)
-        .shadow(color: .black.opacity(0.45), radius: 30, y: 16)
-        .padding(Theme.Space.screen)
     }
 }
 

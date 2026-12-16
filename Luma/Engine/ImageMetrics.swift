@@ -10,7 +10,7 @@ import UIKit
 /// dynamic range is the distance in stops between the 1st and 99th percentile of
 /// luminance. Both images are resampled to the same long edge before measuring, so
 /// a 48 MP frame does not win just by having more pixels.
-struct ImageMetrics {
+struct ImageMetrics: Sendable {
     var longEdge: Int
     var sharpness: Double
     var noise: Double
@@ -22,6 +22,14 @@ struct ImageMetrics {
 enum MetricsCalculator {
     static func metrics(for url: URL, longEdge: Int) -> ImageMetrics? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+            return nil
+        }
+        return metrics(for: image, longEdge: longEdge)
+    }
+
+    static func metrics(forImageData data: Data, longEdge: Int) -> ImageMetrics? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCache: false] as CFDictionary) else {
             return nil
         }

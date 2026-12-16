@@ -68,26 +68,31 @@ struct ProSlider: View {
     var systemName: String
     var range: ClosedRange<Double>
     @Binding var position: Double
+    var compact: Bool = false
     var onEdit: (Double) -> Void
     var onCommit: () -> Void
 
     var body: some View {
         VStack(spacing: 2) {
-            HStack(spacing: 6) {
+            HStack(spacing: compact ? 4 : 6) {
                 Image(systemName: systemName)
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: compact ? 9 : 10, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.6))
-                    .frame(width: 14)
+                    .frame(width: compact ? 11 : 14)
                 Text(title)
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: compact ? 9 : 10, weight: .semibold))
                     .textCase(.uppercase)
-                    .tracking(0.6)
+                    .tracking(compact ? 0.3 : 0.6)
                     .foregroundStyle(.white.opacity(0.6))
-                Spacer()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Spacer(minLength: 2)
                 Text(value)
-                    .font(.system(size: 11, weight: .bold).monospacedDigit())
+                    .font(.system(size: compact ? 10 : 11, weight: .bold).monospacedDigit())
                     .foregroundStyle(.white)
                     .contentTransition(.numericText())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
             Slider(value: $position, in: range) { editing in
                 if editing == false { onCommit() }
