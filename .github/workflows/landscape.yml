@@ -1,0 +1,138 @@
+name: Check Luma landscape UI
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  landscape:
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Select and boot an iPhone simulator
+        id: sim
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available -j > /tmp/luma-simulators.json
+          UDID=$(python3 - <<'PY'
+          import json, sys
+          data = json.load(open("/tmp/luma-simulators.json"))["devices"]
+          candidates = []
+          for runtime, devices in data.items():
+              if "iOS" not in runtime:
+                  continue
+              for device in devices:
+                  if device.get("isAvailable") and "iPhone" in device.get("name", ""):
+                      candidates.append((runtime, device["name"], device["udid"]))
+          if not candidates:
+              sys.exit("no available iPhone simulator")
+          candidates.sort(reverse=True)
+          preferred = [c for c in candidates if c[1] in ("iPhone 16e", "iPhone 16", "iPhone 17e", "iPhone 17")]
+          runtime, name, udid = (preferred or candidates)[0]
+          print(udid)
+          print("Selected %s (%s) %s" % (name, runtime, udid), file=sys.stderr)
+          PY
+          )
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 || true
+
+      - name: Build app and UI tests for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project Luma.xcodeproj \
+            -scheme Luma \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build-sim \
+            2>&1 | tee /tmp/simulator-build.log
+
+      - name: Run landscape UI test
+        run: |
+          set -o pipefail
+          UDID="${{ steps.sim.outputs.udid }}"
+          xcrun simctl privacy "$UDID" grant camera com.tyty97299.luma || true
+          xcrun simctl privacy "$UDID" grant photos com.tyty97299.luma || true
+          xcrun simctl privacy "$UDID" grant photos-add com.tyty97299.luma || true
+          xcodebuild test-without-building \
+            -project Luma.xcodeproj \
+            -scheme Luma \
+            -destination "id=$UDID" \
+            -derivedDataPath build-sim \
+            -only-testing:LumaUITests/LumaUITests/testLandscapeCamera \
+            -resultBundlePath results/landscape.xcresult \
+            2>&1 | tee /tmp/ui-landscape.log
+
+      - name: Export landscape screenshots
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, json, os, re, shutil, subprocess, sys
+          os.makedirs("screenshots", exist_ok=True)
+          for result in sorted(glob.glob("results/*.xcresult")):
+              out = result + ".attachments"
+              proc = subprocess.run(["xcrun", "xcresulttool", "export", "attachments", "--path", result, "--output-path", out], text=True, capture_output=True)
+              print("export", result, "exit", proc.returncode)
+              manifest = os.path.join(out, "manifest.json")
+              if not os.path.exists(manifest):
+                  print("no manifest in", out)
+                  continue
+              data = json.load(open(manifest, encoding="utf-8"))
+              def walk(obj):
+                  if isinstance(obj, dict):
+                      if "exportedFileName" in obj:
+                          yield obj
+                      for value in obj.values():
+                          yield from walk(value)
+                  elif isinstance(obj, list):
+                      for value in obj:
+                          yield from walk(value)
+              for entry in walk(data):
+                  src = os.path.join(out, entry["exportedFileName"])
+                  raw_name = entry.get("suggestedHumanReadableName") or entry.get("name") or entry["exportedFileName"]
+                  base = os.path.basename(str(raw_name))
+                  if not base.lower().endswith(".png"):
+                      continue
+                  stem = re.sub(r"_0_[0-9A-Fa-f-]{36}(?=\.[A-Za-z0-9]+$)", "", base)
+                  stem = os.path.splitext(stem)[0]
+                  if not stem.startswith(("13-landscape", "14-landscape", "debug-")):
+                      continue
+                  if os.path.exists(src) and os.path.getsize(src) <= 8 * 1024 * 1024:
+                      name = re.sub(r"[^A-Za-z0-9._-]+", "-", stem) + ".png"
+                      shutil.copyfile(src, os.path.join("screenshots", name))
+          print("Screenshot files:", sorted(os.listdir("screenshots")))
+          for need in ("13-landscape-camera.png", "14-landscape-pro.png"):
+              if not os.path.exists(os.path.join("screenshots", need)):
+                  print("::error title=Landscape::missing " + need)
+                  sys.exit(1)
+          PY
+
+      - name: Report errors
+        if: failure()
+        run: |
+          set +e
+          for log in /tmp/simulator-build.log /tmp/ui-landscape.log; do
+            [ -f "$log" ] || continue
+            echo "### $log"
+            grep -E "error:|XCTAssert|failed|Test Case .* (failed|passed)|TEST (FAILED|SUCCEEDED)|BUILD FAILED|crash" "$log" | tail -n 40 | sed 's/%/%25/g' | while IFS= read -r line; do
+              echo "::error title=Landscape::${line}"
+            done
+          done
+
+      - name: Upload landscape results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: landscape-results
+          path: |
+            screenshots/
+            /tmp/simulator-build.log
+            /tmp/ui-landscape.log
+          if-no-files-found: warn
+          retention-days: 90
