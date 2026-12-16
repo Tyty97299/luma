@@ -1,0 +1,30 @@
+name: Sync landscape Pro error card
+
+on:
+  push:
+    branches:
+      - fix/camera-landscape
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/camera-landscape
+      - name: Apply patch and push
+        run: |
+          test -f .sync-fix/card.patch || exit 0
+          echo "4004a76d0e91ca505ba38044a320ff08305cb07a93a2003c011481c18e261b88  .sync-fix/card.patch" | sha256sum -c -
+          git apply --index --whitespace=nowarn .sync-fix/card.patch
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm -r .sync-fix
+          git rm .github/workflows/sync-card.yml
+          git add -A
+          git status --short
+          git commit -m "Fit landscape Pro error card between panel and mode rail"
+          git push origin HEAD:fix/camera-landscape

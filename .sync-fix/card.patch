@@ -1,0 +1,138 @@
+diff --git a/Luma/Views/CameraView.swift b/Luma/Views/CameraView.swift
+index f9e9e5c..e46bd33 100644
+--- a/Luma/Views/CameraView.swift
++++ b/Luma/Views/CameraView.swift
+@@ -183,36 +183,76 @@ struct CameraView: View {
+         }
+     }
+ 
++    @ViewBuilder
+     private func cameraErrorCard(_ message: String, isLandscape: Bool) -> some View {
+-        VStack(spacing: Theme.Space.tight) {
+-            Image(systemName: "exclamationmark.triangle")
+-                .font(.system(size: 26, weight: .semibold))
+-                .foregroundStyle(Theme.warning)
+-            Text("Camera did not start")
+-                .font(Theme.TypeScale.headline)
+-                .foregroundStyle(Theme.textPrimary)
+-            Text(message)
+-                .font(.caption)
+-                .foregroundStyle(Theme.textSecondary)
+-                .multilineTextAlignment(.center)
+-                .fixedSize(horizontal: false, vertical: true)
+-            Button {
+-                Haptics.tap()
+-                Task { await camera.start() }
+-            } label: {
+-                Text("Try again")
+-                    .font(.subheadline.weight(.semibold))
+-                    .padding(.horizontal, Theme.Space.medium)
+-                    .padding(.vertical, 10)
++        if isLandscape && mode == .pro {
++            // The Pro panel and the bottom mode rail leave a narrow band in
++            // landscape. A horizontal card fits in that band without touching
++            // either control group.
++            HStack(spacing: Theme.Space.small) {
++                Image(systemName: "exclamationmark.triangle")
++                    .font(.system(size: 22, weight: .semibold))
++                    .foregroundStyle(Theme.warning)
++                VStack(alignment: .leading, spacing: 2) {
++                    Text("Camera did not start")
++                        .font(.subheadline.weight(.semibold))
++                        .foregroundStyle(Theme.textPrimary)
++                        .accessibilityIdentifier("camera-error-title")
++                    Text(message)
++                        .font(.caption)
++                        .foregroundStyle(Theme.textSecondary)
++                        .fixedSize(horizontal: false, vertical: true)
++                }
++                .frame(maxWidth: .infinity, alignment: .leading)
++                Button {
++                    Haptics.tap()
++                    Task { await camera.start() }
++                } label: {
++                    Text("Try again")
++                        .font(.subheadline.weight(.semibold))
++                        .padding(.horizontal, Theme.Space.medium)
++                        .padding(.vertical, 8)
++                }
++                .buttonStyle(.lumaPrimary)
++                .accessibilityIdentifier("camera-retry")
+             }
+-            .buttonStyle(.lumaPrimary)
+-            .accessibilityIdentifier("camera-retry")
++            .padding(.horizontal, Theme.Space.medium)
++            .padding(.vertical, Theme.Space.small)
++            .frame(maxWidth: 560)
++            .glassSurface(cornerRadius: Theme.Radius.card, overDark: true)
++            .padding(.horizontal, Theme.Space.screen)
++            .offset(y: 48)
++        } else {
++            VStack(spacing: Theme.Space.tight) {
++                Image(systemName: "exclamationmark.triangle")
++                    .font(.system(size: 26, weight: .semibold))
++                    .foregroundStyle(Theme.warning)
++                Text("Camera did not start")
++                    .font(Theme.TypeScale.headline)
++                    .foregroundStyle(Theme.textPrimary)
++                    .accessibilityIdentifier("camera-error-title")
++                Text(message)
++                    .font(.caption)
++                    .foregroundStyle(Theme.textSecondary)
++                    .multilineTextAlignment(.center)
++                    .fixedSize(horizontal: false, vertical: true)
++                Button {
++                    Haptics.tap()
++                    Task { await camera.start() }
++                } label: {
++                    Text("Try again")
++                        .font(.subheadline.weight(.semibold))
++                        .padding(.horizontal, Theme.Space.medium)
++                        .padding(.vertical, 10)
++                }
++                .buttonStyle(.lumaPrimary)
++                .accessibilityIdentifier("camera-retry")
++            }
++            .padding(Theme.Space.medium)
++            .frame(maxWidth: 300)
++            .glassSurface(cornerRadius: Theme.Radius.card, overDark: true)
++            .padding(.horizontal, Theme.Space.screen)
+         }
+-        .padding(Theme.Space.medium)
+-        .frame(maxWidth: 300)
+-        .glassSurface(cornerRadius: Theme.Radius.card, overDark: true)
+-        .padding(.horizontal, Theme.Space.screen)
+-        .offset(y: isLandscape && mode == .pro ? 72 : 0)
+     }
+ 
+     // MARK: - Chrome
+diff --git a/LumaUITests/LumaUITests.swift b/LumaUITests/LumaUITests.swift
+index ed6b6a0..4851133 100644
+--- a/LumaUITests/LumaUITests.swift
++++ b/LumaUITests/LumaUITests.swift
+@@ -289,10 +289,23 @@ final class LumaUITests: XCTestCase {
+         proMode.tap()
+         let resetAll = app.buttons["Reset all controls to auto"]
+         assertControl(resetAll, "Landscape: Pro reset button")
+-        assertControl(app.sliders["Exposure"], "Landscape: Exposure slider")
+-        assertControl(app.sliders["Focus"], "Landscape: Focus slider")
++        let exposureSlider = app.sliders["Exposure"]
++        let focusSlider = app.sliders["Focus"]
++        assertControl(exposureSlider, "Landscape: Exposure slider")
++        assertControl(focusSlider, "Landscape: Focus slider")
+         assertControl(app.buttons["Take photo"], "Landscape Pro: Take photo button")
+         assertControl(gallery, "Landscape Pro: Gallery button")
++        let errorTitle = app.staticTexts["camera-error-title"]
++        let retry = app.buttons["camera-retry"]
++        if errorTitle.waitForExistence(timeout: 3) {
++            assertControl(retry, "Landscape Pro: Try again button")
++            let panelBottom = max(exposureSlider.frame.maxY, focusSlider.frame.maxY)
++            let railTop = app.buttons["mode-photo"].frame.minY
++            XCTAssertGreaterThanOrEqual(errorTitle.frame.minY, panelBottom,
++                                        "Landscape Pro: error card touches the Pro panel")
++            XCTAssertLessThanOrEqual(retry.frame.maxY, railTop,
++                                     "Landscape Pro: Try again button overlaps the mode rail")
++        }
+         takeScreenshot("14-landscape-pro")
+ 
+         let autoMode = app.buttons["Auto"]
