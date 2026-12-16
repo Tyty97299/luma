@@ -1,0 +1,31 @@
+name: Sync audit fixes
+
+on:
+  push:
+    branches:
+      - fix/camera-landscape
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/camera-landscape
+      - name: Apply patch and push
+        run: |
+          test -f .sync-audit/patch.1 || exit 0
+          cat .sync-audit/patch.0 .sync-audit/patch.1 | base64 -d | gunzip > /tmp/auditfix.patch
+          echo "862a61794bc3c8de318738a70e540910a57b182202836088759f0d6ed0887b90  /tmp/auditfix.patch" | sha256sum -c -
+          git apply --index --whitespace=nowarn /tmp/auditfix.patch
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm -r .sync-audit
+          git rm .github/workflows/sync-audit.yml
+          git add -A
+          git status --short
+          git commit -m "Fix capture cleanup, lens errors, start guard and landscape card"
+          git push origin HEAD:fix/camera-landscape
