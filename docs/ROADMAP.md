@@ -1,8 +1,8 @@
 # Luma roadmap
 
-Version line: 1.0.x until the owner installs a build. No tag and no release are
-published. The CI workflow stays in the repo and publishes only on a tag or a
-manual run with `publish = true`.
+Version line: 1.0.x. The latest published release is v1.0.1 from pass 10 (commit
+`712dc84`). Pass 11 on `fix/camera-landscape` is not released yet. CI stays in
+the repo and publishes only on a tag or a manual run with `publish = true`.
 
 ## Done
 
@@ -60,6 +60,31 @@ manual run with `publish = true`.
       were viewed again: the scrim, hit-area layout and gated grid look right;
       the return from Settings and blocked background taps still have no test.
       `docs/MEASUREMENTS.md` holds passes 1 to 10.
+- [x] Pass 11 (branch `fix/camera-landscape`, not yet merged or released when
+      written): public-friendly camera and landscape layout. The main rail now
+      shows four modes (Photo, Night, Night Portrait, Long Exposure); Astro and
+      Bright Night stay in the engine and tests. Format moved to Settings and
+      the cinema overlay moved to the Pro panel; the top bar keeps Flash, Torch,
+      Timer, Histogram and Settings. Settings puts everyday controls first and
+      collapses the photo-engine and device-limit groups. Landscape has its own
+      layout: top bar at the top, horizontal Pro panel below it, Gallery
+      bottom-left, Auto/Pro switch and shutter bottom-right, and mode rail, lens
+      rail and preflight strip in the bottom centre. The landscape camera error
+      card is one compact horizontal dark card in Auto and Pro: centered in Auto
+      and shifted into the gap between the Pro panel and the mode rail in Pro.
+      The grid, level indicator, focus layer and cinema overlay stay hidden until
+      the camera is running. Capture fixes include guard checks and rollback when a camera input or
+      lens cannot be assigned, a re-entrancy guard on `start()`, a toast when a
+      lens cannot be selected, torch state cleanup on lens change and
+      backgrounding, orientation updates after rotation and on return from
+      Settings, a balanced fallback frame for a reduced Bright Night budget,
+      safe reference-index clamping on RAW reload, thumbnail decoding with
+      ImageIO, cleanup of temporary capture folders (including losing best-shot
+      candidates and cancelled timelapse frames), data-based metric decoding,
+      removal of the hidden legacy HDR/Night settings, taller permission card
+      fitting and clearer Compare, Gallery, Intervalometer and copy states. The
+      landscape UI test covers both landscape directions. CI evidence and the
+      screenshot review are recorded in `docs/COMPILE-AUDIT.md`.
 - [ ] Colour-gradient demosaic improvement: tried in pass 9, rejected by the
       bench (evaluated variant passed guards but worsened edge fringing
       from 3.107% to 3.255%), reverted in `ae9aebb`. Only retry with a design
@@ -67,7 +92,7 @@ manual run with `publish = true`.
 
 ## Next
 
-Pass 10 could not start the first five items without the owner's iPhone or real
+Pass 11 could not start the first five items without the owner's iPhone or real
 photos; they stay open.
 
 - [ ] First measured run on the owner's iPhone with the harness on: engine time
@@ -84,7 +109,7 @@ photos; they stay open.
       only if capture ever produces more than three exposures.
 - [ ] Swift 6 language mode as a separate pass (complete checking is on, but the
       project still compiles in Swift 5 language mode).
-- [ ] Build and publish 1.0.1 when the owner says so.
+- [ ] Decide on and publish the next release from `main` when the owner says so.
 
 ## Rules that do not change
 
