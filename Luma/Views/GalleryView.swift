@@ -10,7 +10,7 @@ struct GalleryView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selected: Shot?
 
-    private let columns = [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)]
+    private let columns = [GridItem(.adaptive(minimum: 104), spacing: 6)]
 
     var body: some View {
         NavigationStack {
@@ -345,13 +345,17 @@ struct ShotDetailView: View {
         stage = "Preparing"
         let output = FileManager.default.temporaryDirectory
             .appendingPathComponent("luma-redevelop-\(UUID().uuidString).heic")
-        let request = LumaEngine.Request(bundle: bundle,
+        defer { try? FileManager.default.removeItem(at: output) }
+        let prepared = ShotPipeline.engineBundle(from: bundle)
+        let request = LumaEngine.Request(bundle: prepared,
                                          look: newLook,
                                          denoise: newDenoise,
                                          hdrEnabled: true,
                                          nightEnabled: true,
                                          manualKelvin: nil,
-                                         outputURL: output)
+                                         outputURL: output,
+                                         mode: bundle.mode,
+                                         straightenHorizon: settings.straightenHorizon)
         do {
             let developed = try await Task.detached(priority: .userInitiated) {
                 try LumaEngine.shared.develop(request) { value, text in

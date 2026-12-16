@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import ImageIO
 import Photos
 import UIKit
 
@@ -33,6 +34,9 @@ final class ShotLibrary: ObservableObject {
     private struct RawBundleRecord: Codable {
         var frames: [RawRecord]
         var referenceIndex: Int
+        var orientation: String?
+        var rollDegrees: Double?
+        var mode: String?
     }
 
     init() {
@@ -167,7 +171,11 @@ final class ShotLibrary: ObservableObject {
                                      lensName: frame.lensName,
                                      isRaw: frame.isRaw))
         }
-        let bundleRecord = RawBundleRecord(frames: records, referenceIndex: bundle.referenceIndex)
+        let bundleRecord = RawBundleRecord(frames: records,
+                                           referenceIndex: bundle.referenceIndex,
+                                           orientation: bundle.orientation.rawValue,
+                                           rollDegrees: bundle.rollDegrees,
+                                           mode: bundle.mode.rawValue)
         if let data = try? JSONEncoder().encode(bundleRecord) {
             try? data.write(to: folder.appendingPathComponent("frames.json"), options: .atomic)
         }
@@ -191,7 +199,21 @@ final class ShotLibrary: ObservableObject {
     func thumbnail(for shot: Shot) -> UIImage? {
         let key = shot.id.uuidString as NSString
         if let cached = thumbnails.object(forKey: key) { return cached }
-        guard let image = UIImage(contentsOfFile: imageURL(for: shot).path) else { return nil }
+        let url = imageURL(for: shot)
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 640,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        let image: UIImage?
+        if let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+           let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+            image = UIImage(cgImage: cgImage)
+        } else {
+            image = UIImage(contentsOfFile: url.path)
+        }
+        guard let image else { return nil }
         thumbnails.setObject(image, forKey: key)
         return image
     }
@@ -215,10 +237,14 @@ final class ShotLibrary: ObservableObject {
         }
         guard frames.count == record.frames.count, frames.isEmpty == false else { return nil }
         return CaptureBundle(frames: frames,
-                             referenceIndex: record.referenceIndex,
+                             referenceIndex: min(max(record.referenceIndex, 0), frames.count - 1),
                              usedNightStack: frames.count > 1,
                              usedHDRStack: frames.count > 2,
-                             note: nil)
+                             note: nil,
+                             mode: CaptureMode(rawValue: record.mode ?? "") ?? .photo,
+                             droppedFrames: 0,
+                             rollDegrees: record.rollDegrees ?? 0,
+                             orientation: CaptureOrientation(rawValue: record.orientation ?? "") ?? .portrait)
     }
 
     // MARK: - Delete

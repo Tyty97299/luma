@@ -94,6 +94,7 @@ final class CameraController: ObservableObject {
     @Published var manualKelvin: Int = 5200
     @Published var exposureBias: Float = 0
     @Published var flashSetting: FlashModeChoice = .off
+    @Published private(set) var isTorchOn = false
     @Published var useManualExposure = false
     @Published var useManualWhiteBalance = false
 
@@ -173,6 +174,7 @@ final class CameraController: ObservableObject {
     func start() async {
         motionSampler.start()
         budget = DeviceBudget.measure()
+        lastError = nil
         guard configured == false else {
             resume()
             return
@@ -193,6 +195,7 @@ final class CameraController: ObservableObject {
             timer = nil
         }
         motionSampler.stop()
+        if isTorchOn { setTorch(false) }
         sessionQueue.async { [session] in
             if session.isRunning { session.stopRunning() }
         }
@@ -233,11 +236,16 @@ final class CameraController: ObservableObject {
             throw CaptureError.configuration("The camera could not be opened.")
         }
 
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        let added = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             sessionQueue.async { [session, photoOutput, videoOutput] in
                 session.beginConfiguration()
                 session.sessionPreset = .inputPriority
-                if session.canAddInput(input) { session.addInput(input) }
+                guard session.canAddInput(input) else {
+                    session.commitConfiguration()
+                    continuation.resume(returning: false)
+                    return
+                }
+                session.addInput(input)
 
                 Self.applyBestFormat(to: chosen.device)
 
@@ -263,8 +271,11 @@ final class CameraController: ObservableObject {
                     }
                 }
                 session.commitConfiguration()
-                continuation.resume()
+                continuation.resume(returning: true)
             }
+        }
+        guard added else {
+            throw CaptureError.configuration("The camera could not be started.")
         }
 
         let largest = Self.largestDimensions(for: chosen.device)
@@ -312,30 +323,42 @@ final class CameraController: ObservableObject {
     func selectLens(_ lens: LensOption) async {
         guard lens.id != selectedLensID, isCapturing == false else { return }
         guard let input = try? AVCaptureDeviceInput(device: lens.device) else { return }
+        if isTorchOn { setTorch(false) }
         let previous = currentInput
         let target = lens.device
         let angle = CGFloat(currentOrientation().videoRotationAngle)
 
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            sessionQueue.async { [session, photoOutput] in
+        let switched = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            sessionQueue.async { [session, photoOutput, videoOutput] in
                 session.beginConfiguration()
                 if let previous {
                     session.removeInput(previous)
                 }
-                if session.canAddInput(input) {
-                    session.addInput(input)
+                guard session.canAddInput(input) else {
+                    if let previous, session.canAddInput(previous) {
+                        session.addInput(previous)
+                    }
+                    session.commitConfiguration()
+                    continuation.resume(returning: false)
+                    return
                 }
+                session.addInput(input)
                 Self.applyBestFormat(to: target)
                 if let largest = Self.largestDimensions(for: target) {
                     photoOutput.maxPhotoDimensions = largest
                 }
-                if let connection = photoOutput.connection(with: .video),
-                   connection.isVideoRotationAngleSupported(angle) {
-                    connection.videoRotationAngle = angle
+                for connection in [photoOutput.connection(with: .video), videoOutput.connection(with: .video)] {
+                    if let connection, connection.isVideoRotationAngleSupported(angle) {
+                        connection.videoRotationAngle = angle
+                    }
                 }
                 session.commitConfiguration()
-                continuation.resume()
+                continuation.resume(returning: true)
             }
+        }
+        guard switched else {
+            lastError = "That lens could not be selected."
+            return
         }
 
         device = target
@@ -482,7 +505,10 @@ final class CameraController: ObservableObject {
     }
 
     func setTorch(_ on: Bool, level: Float = 1) {
-        guard let device, device.hasTorch else { return }
+        guard let device, device.hasTorch else {
+            isTorchOn = false
+            return
+        }
         do {
             try device.lockForConfiguration()
             if on {
@@ -491,7 +517,10 @@ final class CameraController: ObservableObject {
                 device.torchMode = .off
             }
             device.unlockForConfiguration()
+            isTorchOn = on
+            if on { flashSetting = .off }
         } catch {
+            isTorchOn = false
             lastError = error.localizedDescription
         }
     }
@@ -605,7 +634,14 @@ final class CameraController: ObservableObject {
                                   iso: device.iso,
                                   minSeconds: format.minExposureDuration.seconds,
                                   maxSeconds: format.maxExposureDuration.seconds)
-        let steps = Array(allSteps.prefix(count))
+        let steps: [ExposureStep]
+        if mode == .brightNight, count < allSteps.count {
+            // A reduced budget must never keep only the -2 EV frame. Let the
+            // camera's own exposure make one balanced frame instead.
+            steps = [ExposureStep(seconds: base, iso: device.iso, bias: 0, automatic: true)]
+        } else {
+            steps = Array(allSteps.prefix(count))
+        }
         let wantRaw = useRaw && photoOutput.availableRawPhotoPixelFormatTypes.isEmpty == false
         var referenceIndex = mode.merge == .fuse ? min(1, steps.count - 1) : 0
 
@@ -721,6 +757,12 @@ final class CameraController: ObservableObject {
             .first { $0.activationState == .foregroundActive }
             ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         return CaptureOrientation(interfaceOrientation: scene?.interfaceOrientation ?? .portrait)
+    }
+
+    /// Keep the capture and analysis connections aligned with the interface
+    /// whenever the screen rotates.
+    func updateOrientation() async {
+        await applyRotation(currentOrientation())
     }
 
     /// Puts the capture orientation on both output connections off the main

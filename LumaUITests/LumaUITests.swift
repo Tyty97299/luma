@@ -39,15 +39,18 @@ final class LumaUITests: XCTestCase {
         assertControl(settingsButton, "Launch: Settings button")
         XCTAssertFalse(app.staticTexts["permissions-title"].exists, "Permission card still covers the camera screen")
 
-        // Tap a chrome control first: it must work and must bring the faded chrome back.
+        // Pro opens the compact manual panel; Auto closes it again.
         let proMode = app.buttons["Pro"]
         assertControl(proMode, "Launch: Pro mode button")
         proMode.tap()
-        assertOnScreen(app.staticTexts["MANUAL"], "Camera: Pro mode label")
-        let photoMode = app.buttons["Photo"]
-        assertControl(photoMode, "Camera: Photo mode button")
-        photoMode.tap()
-        assertOnScreen(app.staticTexts["AUTO"], "Camera: Auto mode label")
+        let resetAll = app.buttons["Reset all controls to auto"]
+        assertControl(resetAll, "Camera: Pro reset button")
+        let autoMode = app.buttons["Auto"]
+        assertControl(autoMode, "Camera: Auto mode button")
+        autoMode.tap()
+        let proPanelGone = NSPredicate(format: "exists == false")
+        expectation(for: proPanelGone, evaluatedWith: resetAll)
+        waitForExpectations(timeout: 5)
         takeScreenshot("01-launch")
 
         let galleryButton = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Gallery,'")).firstMatch
@@ -235,6 +238,72 @@ final class LumaUITests: XCTestCase {
         takeScreenshot("12-photos-denied-settings")
         settingsDone.tap()
         XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    // MARK: - Landscape
+
+    /// Rotate to landscape and prove the auto and Pro layouts keep every main
+    /// control on screen, hittable and clear of the shutter.
+    @MainActor
+    func testLandscapeCamera() throws {
+        app = XCUIApplication()
+        app.launch()
+
+        let settingsButton = app.buttons["Settings"]
+        XCTAssertTrue(settingsButton.waitForExistence(timeout: 12), "Launch screen did not appear: Settings button missing")
+        if app.staticTexts["permissions-title"].waitForExistence(timeout: 2) {
+            let dismiss = app.buttons["permissions-dismiss"]
+            if dismiss.exists { dismiss.tap() }
+            let gone = NSPredicate(format: "exists == false")
+            expectation(for: gone, evaluatedWith: app.staticTexts["permissions-title"])
+            waitForExpectations(timeout: 8)
+        }
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        var rotated = false
+        let deadline = Date().addingTimeInterval(8)
+        while Date() < deadline {
+            let frame = app.windows.firstMatch.frame
+            if frame.width > frame.height {
+                rotated = true
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        XCTAssertTrue(rotated, "App window did not rotate to landscape")
+        Thread.sleep(forTimeInterval: 1.0)
+
+        assertControl(settingsButton, "Landscape: Settings button")
+        assertControl(app.buttons["Take photo"], "Landscape: Take photo button")
+        let gallery = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Gallery,'")).firstMatch
+        assertControl(gallery, "Landscape: Gallery button")
+        let timer = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Timer'")).firstMatch
+        assertControl(timer, "Landscape: Timer button")
+        for id in ["mode-photo", "mode-night", "mode-nightPortrait", "mode-longExposure"] {
+            assertControl(app.buttons[id], "Landscape: \(id) chip")
+        }
+        takeScreenshot("13-landscape-camera")
+
+        let proMode = app.buttons["Pro"]
+        assertControl(proMode, "Landscape: Pro mode button")
+        proMode.tap()
+        let resetAll = app.buttons["Reset all controls to auto"]
+        assertControl(resetAll, "Landscape: Pro reset button")
+        assertControl(app.sliders["Exposure"], "Landscape: Exposure slider")
+        assertControl(app.sliders["Focus"], "Landscape: Focus slider")
+        assertControl(app.buttons["Take photo"], "Landscape Pro: Take photo button")
+        assertControl(gallery, "Landscape Pro: Gallery button")
+        takeScreenshot("14-landscape-pro")
+
+        let autoMode = app.buttons["Auto"]
+        assertControl(autoMode, "Landscape: Auto mode button")
+        autoMode.tap()
+        let proPanelGone = NSPredicate(format: "exists == false")
+        expectation(for: proPanelGone, evaluatedWith: resetAll)
+        waitForExpectations(timeout: 5)
+
+        XCUIDevice.shared.orientation = .portrait
+        Thread.sleep(forTimeInterval: 0.6)
     }
 
     // MARK: - Helpers
