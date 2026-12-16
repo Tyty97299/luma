@@ -183,36 +183,76 @@ struct CameraView: View {
         }
     }
 
+    @ViewBuilder
     private func cameraErrorCard(_ message: String, isLandscape: Bool) -> some View {
-        VStack(spacing: Theme.Space.tight) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 26, weight: .semibold))
-                .foregroundStyle(Theme.warning)
-            Text("Camera did not start")
-                .font(Theme.TypeScale.headline)
-                .foregroundStyle(Theme.textPrimary)
-            Text(message)
-                .font(.caption)
-                .foregroundStyle(Theme.textSecondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            Button {
-                Haptics.tap()
-                Task { await camera.start() }
-            } label: {
-                Text("Try again")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, Theme.Space.medium)
-                    .padding(.vertical, 10)
+        if isLandscape && mode == .pro {
+            // The Pro panel and the bottom mode rail leave a narrow band in
+            // landscape. A horizontal card fits in that band without touching
+            // either control group.
+            HStack(spacing: Theme.Space.small) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(Theme.warning)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Camera did not start")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .accessibilityIdentifier("camera-error-title")
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                    Haptics.tap()
+                    Task { await camera.start() }
+                } label: {
+                    Text("Try again")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, Theme.Space.medium)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.lumaPrimary)
+                .accessibilityIdentifier("camera-retry")
             }
-            .buttonStyle(.lumaPrimary)
-            .accessibilityIdentifier("camera-retry")
+            .padding(.horizontal, Theme.Space.medium)
+            .padding(.vertical, Theme.Space.small)
+            .frame(maxWidth: 560)
+            .glassSurface(cornerRadius: Theme.Radius.card, overDark: true)
+            .padding(.horizontal, Theme.Space.screen)
+            .offset(y: 48)
+        } else {
+            VStack(spacing: Theme.Space.tight) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(Theme.warning)
+                Text("Camera did not start")
+                    .font(Theme.TypeScale.headline)
+                    .foregroundStyle(Theme.textPrimary)
+                    .accessibilityIdentifier("camera-error-title")
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    Haptics.tap()
+                    Task { await camera.start() }
+                } label: {
+                    Text("Try again")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, Theme.Space.medium)
+                        .padding(.vertical, 10)
+                }
+                .buttonStyle(.lumaPrimary)
+                .accessibilityIdentifier("camera-retry")
+            }
+            .padding(Theme.Space.medium)
+            .frame(maxWidth: 300)
+            .glassSurface(cornerRadius: Theme.Radius.card, overDark: true)
+            .padding(.horizontal, Theme.Space.screen)
         }
-        .padding(Theme.Space.medium)
-        .frame(maxWidth: 300)
-        .glassSurface(cornerRadius: Theme.Radius.card, overDark: true)
-        .padding(.horizontal, Theme.Space.screen)
-        .offset(y: isLandscape && mode == .pro ? 72 : 0)
     }
 
     // MARK: - Chrome

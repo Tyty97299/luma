@@ -289,10 +289,23 @@ final class LumaUITests: XCTestCase {
         proMode.tap()
         let resetAll = app.buttons["Reset all controls to auto"]
         assertControl(resetAll, "Landscape: Pro reset button")
-        assertControl(app.sliders["Exposure"], "Landscape: Exposure slider")
-        assertControl(app.sliders["Focus"], "Landscape: Focus slider")
+        let exposureSlider = app.sliders["Exposure"]
+        let focusSlider = app.sliders["Focus"]
+        assertControl(exposureSlider, "Landscape: Exposure slider")
+        assertControl(focusSlider, "Landscape: Focus slider")
         assertControl(app.buttons["Take photo"], "Landscape Pro: Take photo button")
         assertControl(gallery, "Landscape Pro: Gallery button")
+        let errorTitle = app.staticTexts["camera-error-title"]
+        let retry = app.buttons["camera-retry"]
+        if errorTitle.waitForExistence(timeout: 3) {
+            assertControl(retry, "Landscape Pro: Try again button")
+            let panelBottom = max(exposureSlider.frame.maxY, focusSlider.frame.maxY)
+            let railTop = app.buttons["mode-photo"].frame.minY
+            XCTAssertGreaterThanOrEqual(errorTitle.frame.minY, panelBottom,
+                                        "Landscape Pro: error card touches the Pro panel")
+            XCTAssertLessThanOrEqual(retry.frame.maxY, railTop,
+                                     "Landscape Pro: Try again button overlaps the mode rail")
+        }
         takeScreenshot("14-landscape-pro")
 
         let autoMode = app.buttons["Auto"]
