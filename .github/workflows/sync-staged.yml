@@ -31,6 +31,7 @@ jobs:
               tar.extractall(".")
           print("archive applied")
           PY
+          git checkout -- .github/workflows/simulator.yml
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git rm -r .sync
