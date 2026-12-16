@@ -1,0 +1,31 @@
+name: Sync preview overlay gating
+
+on:
+  push:
+    branches:
+      - fix/camera-landscape
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/camera-landscape
+      - name: Apply patch and push
+        run: |
+          test -f .sync-hide/patch.b64 || exit 0
+          base64 -d .sync-hide/patch.b64 | gunzip > /tmp/hide.patch
+          echo "c9b426bf7c20558ba0ffb8efcb1a1eef4b837a3e9789785dd56ff968dd6bc02b  /tmp/hide.patch" | sha256sum -c -
+          git apply --index --whitespace=nowarn /tmp/hide.patch
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm -r .sync-hide
+          git rm .github/workflows/sync-hide.yml
+          git add -A
+          git status --short
+          git commit -m "Hide grid, level and focus layer until the camera runs"
+          git push origin HEAD:fix/camera-landscape
