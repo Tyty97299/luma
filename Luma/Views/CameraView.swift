@@ -185,10 +185,11 @@ struct CameraView: View {
 
     @ViewBuilder
     private func cameraErrorCard(_ message: String, isLandscape: Bool) -> some View {
-        if isLandscape && mode == .pro {
-            // The Pro panel and the bottom mode rail leave a narrow band in
-            // landscape. A horizontal card fits in that band without touching
-            // either control group.
+        if isLandscape {
+            // In landscape, the Pro panel and the bottom mode rail leave a
+            // narrow band. One horizontal card is used in both Auto and Pro so
+            // the view keeps its identity when the mode changes; it shifts
+            // down in Pro to sit between the panel and the mode rail.
             HStack(spacing: Theme.Space.small) {
                 Image(systemName: "exclamationmark.triangle")
                     .font(.system(size: 22, weight: .semibold))
@@ -221,7 +222,7 @@ struct CameraView: View {
             .frame(maxWidth: 560)
             .glassSurface(cornerRadius: Theme.Radius.card, overDark: true)
             .padding(.horizontal, Theme.Space.screen)
-            .offset(y: 48)
+            .offset(y: mode == .pro ? 48 : 0)
         } else {
             VStack(spacing: Theme.Space.tight) {
                 Image(systemName: "exclamationmark.triangle")
@@ -850,7 +851,7 @@ private struct ModeSwitch: View {
                 ForEach(CameraView.CameraMode.allCases, id: \.self) { item in
                     Button {
                         Haptics.select()
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { mode = item }
+                        mode = item
                     } label: {
                         Text(item.rawValue)
                             .font(.system(size: 10, weight: mode == item ? .bold : .medium))
