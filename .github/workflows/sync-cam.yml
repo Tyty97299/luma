@@ -1,0 +1,42 @@
+name: Sync camera view update
+
+on:
+  push:
+    branches:
+      - fix/camera-landscape
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    if: ${{ !contains(github.event.head_commit.message, 'Sync landscape error card') || true }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/camera-landscape
+      - name: Apply archive and push
+        run: |
+          test -f .sync2/chunk2 || exit 0
+          python3 - <<'PY'
+          import base64, hashlib, io, pathlib, tarfile
+          b64 = "".join(pathlib.Path(f".sync2/chunk{i}").read_text().strip() for i in range(3))
+          assert hashlib.sha256(b64.encode()).hexdigest() == "25695bf3c45f6dc4400ddfdbe1ef1772f5b12c44b81145b2dc05d3dfb44cbf02", "chunk checksum mismatch"
+          raw = base64.b64decode(b64)
+          with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
+              for member in tar.getmembers():
+                  p = pathlib.PurePosixPath(member.name)
+                  if not member.isfile() or p.is_absolute() or ".." in p.parts:
+                      raise SystemExit(f"bad archive member: {member.name}")
+              tar.extractall(".")
+          print("archive applied")
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm -r .sync2
+          git rm .github/workflows/sync-cam.yml
+          git add -A
+          git status --short
+          git commit -m "Shift landscape error card below Pro panel"
+          git push origin HEAD:fix/camera-landscape
