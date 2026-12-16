@@ -7,6 +7,7 @@ name: Check Luma landscape UI
 on:
   push:
     branches:
+      - main
       - fix/camera-landscape
     paths:
       - 'Luma/**'
