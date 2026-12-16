@@ -110,6 +110,7 @@ struct CameraView: View {
 
     @ViewBuilder
     private func cameraContent(proxy: GeometryProxy) -> some View {
+        let isLandscape = proxy.size.width > proxy.size.height
         if permissions.cameraAllowed {
             CameraPreviewView(session: camera.session, reference: previewReference)
                 .ignoresSafeArea()
@@ -178,11 +179,11 @@ struct CameraView: View {
         }
 
         if permissions.cameraAllowed, camera.isRunning == false, let error = camera.lastError {
-            cameraErrorCard(error)
+            cameraErrorCard(error, isLandscape: isLandscape)
         }
     }
 
-    private func cameraErrorCard(_ message: String) -> some View {
+    private func cameraErrorCard(_ message: String, isLandscape: Bool) -> some View {
         VStack(spacing: Theme.Space.tight) {
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 26, weight: .semibold))
@@ -211,6 +212,7 @@ struct CameraView: View {
         .frame(maxWidth: 300)
         .glassSurface(cornerRadius: Theme.Radius.card, overDark: true)
         .padding(.horizontal, Theme.Space.screen)
+        .offset(y: isLandscape && mode == .pro ? 72 : 0)
     }
 
     // MARK: - Chrome
