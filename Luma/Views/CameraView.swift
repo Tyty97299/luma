@@ -117,37 +117,41 @@ struct CameraView: View {
                 .allowsHitTesting(false)
 
             // Focus and zoom layer. It sits under the chrome, so buttons always
-            // win a tap and the rest of the screen focuses or zooms.
-            Rectangle()
-                .fill(Color.clear)
-                .contentShape(Rectangle())
-                .ignoresSafeArea()
-                .gesture(
-                    SpatialTapGesture(coordinateSpace: .global)
-                        .onEnded { value in
-                            focusGesture(atWindowPoint: value.location,
-                                         rootOrigin: proxy.frame(in: .global).origin)
-                        }
-                )
-                .simultaneousGesture(
-                    MagnifyGesture(minimumScaleDelta: 0.01)
-                        .onChanged { value in
-                            let base = pinchStartZoom ?? CGFloat(camera.currentZoom())
-                            if pinchStartZoom == nil { pinchStartZoom = base }
-                            let deviceMax = camera.capabilities.maxZoom > 1 ? CGFloat(camera.capabilities.maxZoom) : 12
-                            let upper = max(1, min(12, deviceMax))
-                            let next = min(max(base * value.magnification, 1), upper)
-                            zoom = next
-                            camera.setZoom(Double(next))
-                        }
-                        .onEnded { _ in pinchStartZoom = nil }
-                )
-                .accessibilityHidden(true)
+            // win a tap and the rest of the screen focuses or zooms. It is off
+            // until the camera is running so the error card is not fighting
+            // invisible gesture layers.
+            if camera.isRunning {
+                Rectangle()
+                    .fill(Color.clear)
+                    .contentShape(Rectangle())
+                    .ignoresSafeArea()
+                    .gesture(
+                        SpatialTapGesture(coordinateSpace: .global)
+                            .onEnded { value in
+                                focusGesture(atWindowPoint: value.location,
+                                             rootOrigin: proxy.frame(in: .global).origin)
+                            }
+                    )
+                    .simultaneousGesture(
+                        MagnifyGesture(minimumScaleDelta: 0.01)
+                            .onChanged { value in
+                                let base = pinchStartZoom ?? CGFloat(camera.currentZoom())
+                                if pinchStartZoom == nil { pinchStartZoom = base }
+                                let deviceMax = camera.capabilities.maxZoom > 1 ? CGFloat(camera.capabilities.maxZoom) : 12
+                                let upper = max(1, min(12, deviceMax))
+                                let next = min(max(base * value.magnification, 1), upper)
+                                zoom = next
+                                camera.setZoom(Double(next))
+                            }
+                            .onEnded { _ in pinchStartZoom = nil }
+                    )
+                    .accessibilityHidden(true)
+            }
         } else {
             emptyCameraState
         }
 
-        if let image = camera.overlayImage, overlay != .off {
+        if let image = camera.overlayImage, overlay != .off, camera.isRunning {
             Image(decorative: image, scale: 1)
                 .resizable()
                 .scaledToFill()
@@ -158,20 +162,20 @@ struct CameraView: View {
                 .accessibilityHidden(true)
         }
 
-        if settings.grid, permissions.cameraAllowed {
+        if settings.grid, permissions.cameraAllowed, camera.isRunning {
             GridOverlay()
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
         }
 
-        if settings.level, permissions.cameraAllowed {
+        if settings.level, permissions.cameraAllowed, camera.isRunning {
             LevelIndicator(angle: level.roll)
                 .position(x: proxy.size.width / 2, y: proxy.size.height * 0.5)
                 .opacity(0.9)
                 .allowsHitTesting(false)
         }
 
-        if let focusRing {
+        if let focusRing, camera.isRunning {
             FocusRing()
                 .position(focusRing)
                 .allowsHitTesting(false)
