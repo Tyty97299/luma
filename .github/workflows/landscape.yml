@@ -1,6 +1,9 @@
 name: Check Luma landscape UI
 
 on:
+  push:
+    branches:
+      - fix/camera-landscape
   workflow_dispatch:
 
 permissions:
