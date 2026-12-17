@@ -169,8 +169,8 @@ final class EngineSavePictureTests: XCTestCase {
         check(comment == "Luma engine - Photo", "userComment")
 
         let software = str(r1.tiff[kCGImagePropertyTIFFSoftware as String]) ?? "nil"
-        rows.append(line("TIFF Software", "Luma 1.0.1", software, software == "Luma 1.0.1"))
-        check(software == "Luma 1.0.1", "software")
+        rows.append(line("TIFF Software", "Luma 1.0.2", software, software == "Luma 1.0.2"))
+        check(software == "Luma 1.0.2", "software")
 
         // Orientation 6: portrait shot not straightened keeps landscape pixels
         // and an EXIF tag that tells the viewer to turn them.
