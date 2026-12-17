@@ -30,7 +30,7 @@ enum PhotoEncoderError: Error {
 /// UTF-8 under an ASCII marker, and reading it back turns characters such as
 /// the middle dot into "?".
 enum PhotoEncoder {
-    static let softwareName = "Luma 1.0.1"
+    static let softwareName = "Luma 1.0.2"
 
     static func exifDateString(_ date: Date) -> String {
         let formatter = DateFormatter()
