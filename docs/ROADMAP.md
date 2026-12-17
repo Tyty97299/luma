@@ -1,9 +1,8 @@
 # Luma roadmap
 
-Version line: 1.0.x. The latest published release is v1.0.1 from pass 10 (commit
-`712dc84`). Pass 11 is merged to `main` (commit `1652730`) and is not released
-yet. CI stays in the repo and publishes only on a tag or a manual run with
-`publish = true`.
+Version line: 1.0.x. The latest published release is v1.0.2 (pass 11, commit
+`50c1cd5`). CI stays in the repo and publishes only on a tag or a manual run
+with `publish = true`.
 
 ## Done
 
@@ -15,7 +14,7 @@ yet. CI stays in the repo and publishes only on a tag or a manual run with
       Bayer DNG where offered, manual ISO/shutter/focus/Kelvin/EV.
 - [x] Own engine v1: decode, align, fuse or mean-stack, tone map, denoise,
       detail, look, 10-bit Display P3 HEIF.
-- [x] Gallery with EXIF, re-develop from the kept RAW, share, delete.
+- [x] Gallery with EXIF, re-develop from kept RAW, share, delete.
 - [x] Compare screen: split slider and three measurements on equal pixels.
 - [x] Honest capability list, read from AVFoundation at runtime.
 - [x] CI workflow, unsigned IPA, release only on demand; zero Luma compiler
@@ -28,7 +27,24 @@ yet. CI stays in the repo and publishes only on a tag or a manual run with
       Portrait face mask, tile peak for 6-7 frame mean.
 - [x] Frame alignment bench and rewritten aligner (shift, rotation, 48 MP),
       gyro reference rule, ImageIO HEIF save round-trip (orientation 1 and 6,
-      EXIF and software name), CI crash masking fixed.
+      EXIF ISO, exposure 1/60 s, focal length 6.86 mm, lens model, date,
+      userComment `Luma engine - Photo`).
+- [x] Pass 6 (code run 49127458089, commit `e9c3750`, 0 Luma warnings): engine
+      quality tuning from synthetic charts and real-photo simulation; chart
+      checks in the GitHub log. Specular highlights stay neutral instead of
+      tinting magenta; Detail default 100 keeps edge detail; low-light shadow
+      chroma noise is down from 12.7 to 6.8. No phone used.
+      `docs/MEASUREMENTS.md` holds passes 3 to 6 numbers.
+- [x] Pass 7 (code run 49132623630, commit `b469804`): night stack exposure
+      ladder + bracket + aligned mean; Light Trails 7-frame lighten stack;
+      long-exposure preflight posts; thermal-aware ladder trims; HDR disabled
+      and labelled why; dark frame bias subtraction; HDR merge path kept and
+      disabled in UI. `swift test` ran on the runner, and `docs/MEASUREMENTS.md`
+      keeps all results.
+- [x] Pass 8 (build run 49206209123, commit `bfb92fe`): README and decisions
+      brought in line with the code, BUGS.md fix pass 1, the Settings feature
+      switch for the measurement harness (off by default), and the Night stack
+      toggle. Engine notes and audit trail kept in docs.
 - [x] Pass 9 (code run 49504261250, commit `3f2c5a7`; follow-ups in `3b3d0e4`
       and `2760546`): all four interface
       orientations through capture record -> engine single rotation with
@@ -61,7 +77,8 @@ yet. CI stays in the repo and publishes only on a tag or a manual run with
       were viewed again: the scrim, hit-area layout and gated grid look right;
       the return from Settings and blocked background taps still have no test.
       `docs/MEASUREMENTS.md` holds passes 1 to 10.
-- [x] Pass 11 (merged to `main` in commit `1652730`; not released):
+- [x] Pass 11 (merged to `main` in commit `1652730`; released as v1.0.2 in
+      build run 49958159292):
       public-friendly camera and landscape layout. The main rail now
       shows four modes (Photo, Night, Night Portrait, Long Exposure); Astro and
       Bright Night stay in the engine and tests. Format moved to Settings and
@@ -110,7 +127,7 @@ photos; they stay open.
       only if capture ever produces more than three exposures.
 - [ ] Swift 6 language mode as a separate pass (complete checking is on, but the
       project still compiles in Swift 5 language mode).
-- [ ] Decide on and publish the next release from `main` when the owner says so.
+- [x] Publish pass 11 from `main` as release v1.0.2 (build run 49958159292).
 
 ## Rules that do not change
 

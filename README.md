@@ -4,10 +4,9 @@ An iPhone camera with its own RAW development and its own photo engine, built to
 beat the iPhone Camera app on fine detail, high-contrast scenes and control.
 Liquid Glass, on device, no network, no account, no ads.
 
-Version line: 1.0.x. The latest published build is GitHub Release v1.0.1 (pass
-10, commit `712dc84`). The pass 11 changes are merged to `main` (commit
-`1652730`) and are not released yet. CI publishes only on a tag or a manual
-run with `publish = true`.
+Version line: 1.0.x. The latest published build is GitHub Release v1.0.2 (pass
+11, commit `50c1cd5`). CI publishes only on a tag or a manual run with
+`publish = true`.
 
 ## What it does
 

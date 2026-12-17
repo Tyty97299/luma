@@ -7,8 +7,9 @@ tests.** Final app-code checks on the branch: build **49686845481** (commit
 and landscape **49701915355** (commit `77cece8`, final app code with the
 lifecycle fixes and preview overlays hidden until the camera runs). Pass 11 is
 merged to `main` at commit `1652730`; the merge ran build **49704938890**,
-simulator **49704938836** and landscape **49704938872**, all `success`. The
-latest published release remains v1.0.1 from pass 10; pass 11 is not released.
+simulator **49704938836** and landscape **49704938872**, all `success`. Pass 11
+was published as release v1.0.2 from commit `50c1cd5`; release build run
+**49958159292** `success`, IPA asset 1,403,806 bytes, version 1.0.2 build 3.
 Pass 10's detailed record is kept at the end of this file for history.
 
 ## 1. Pass 11 changes
@@ -67,6 +68,10 @@ Pass 10's detailed record is kept at the end of this file for history.
   36.981 s; 14 screenshots exported); landscape **49704938872** `success`
   (`testLandscapeCamera` 92.814 s; both screenshots byte-identical to branch
   run 49701915355).
+- **Release v1.0.2 (commit `50c1cd5`):** build run **49958159292** `success`.
+  Version 1.0.2, build 3; `swift test` passed 93 tests; unsigned iOS app
+  built; IPA attached to release v1.0.2 (1,403,806 bytes, sha256
+  `279dee1b12867b8dc3d5c473f9dec6841172369ab6632ccab9c23f2e833d29fb`).
 - **Build run 49686845481** (commit `1e1d5a5`): `success`. Engine maths and
   picture tests pass (93 tests); unsigned iOS app builds; IPA artifact
   uploaded; build log has 0 Luma compiler warnings and 1 AppIntents tooling
@@ -198,7 +203,7 @@ screen in 10 shows no grid overlay and no chrome.
   asked yet with Allow; after denial Photos Denied with Open Settings.
 - **Calibration:** dark frames is the orange primary button with dark text;
   flat field is a bordered button; the empty state reads "No calibration files
-  yet" with a sentence pointing to the capture buttons above.
+  yet" and a sentence pointing to the capture buttons above.
 - **Compare:** the top shows the empty Luma picker sentence; the scrolled state
   shows the Tuning log "No saved results yet. Save a comparison to build a
   record you can tune the engine from." 06 and 07 are now distinct.
